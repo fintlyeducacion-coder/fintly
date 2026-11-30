@@ -368,6 +368,18 @@ function Proximamente({ onCerrar }: { onCerrar: () => void }) {
           </button>
         </div>
 
+        <CursosProximamente />
+      </motion.div>
+    </motion.div>
+  );
+}
+
+/**
+ * Las tarjetas de los cursos que vienen. Las usa la ventana del alumno y la
+ * Biblioteca del admin, para que los dos vean exactamente lo mismo.
+ */
+export function CursosProximamente() {
+  return (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {UPCOMING_COURSES.map((c, i) => (
             <motion.div
@@ -410,8 +422,6 @@ function Proximamente({ onCerrar }: { onCerrar: () => void }) {
             </motion.div>
           ))}
         </div>
-      </motion.div>
-    </motion.div>
   );
 }
 
@@ -420,8 +430,10 @@ export default function StudentDashboard({ user, cursos = [CURSO_FINANZAS], clas
   // Un alumno puede hacer varios cursos, cada uno en su nivel. Si hace más de
   // uno, elige cuál ver; si hace uno solo, ve lo mismo que siempre.
   const inscripciones  = inscripcionesDe(user);
-  const [cursoElegido, setCursoElegido] = useState<string>(inscripciones[0]?.course ?? FINANZAS);
-  const inscripcion    = inscripciones.find((i) => i.course === cursoElegido) ?? inscripciones[0];
+  // Se elige curso Y nivel: un alumno puede hacer más de un nivel del mismo curso.
+  const claveDe = (i: { course: string; level: number }) => `${i.course}|${i.level}`;
+  const [cursoElegido, setCursoElegido] = useState<string>(inscripciones[0] ? claveDe(inscripciones[0]) : `${FINANZAS}|0`);
+  const inscripcion    = inscripciones.find((i) => claveDe(i) === cursoElegido) ?? inscripciones[0];
   const cursoActual    = inscripcion?.course ?? FINANZAS;
   const infoCurso      = cursos.find((c) => c.id === cursoActual);
   const activeLevel    = inscripcion?.level ?? user.level ?? 0;
@@ -586,13 +598,13 @@ export default function StudentDashboard({ user, cursos = [CURSO_FINANZAS], clas
       {inscripciones.length > 1 && (
         <div className="isolate flex bg-white/[0.04] light:bg-slate-100 p-1 rounded-xl border border-white/[0.06] light:border-slate-200 gap-0.5 w-full sm:w-fit max-w-full overflow-x-auto no-scrollbar text-[12px]">
           {inscripciones.map(({ course: id, level }) => {
-            const activo = id === cursoActual;
+            const activo = inscripcion !== undefined && claveDe(inscripcion) === `${id}|${level}`;
             const nombre = cursos.find((c) => c.id === id)?.name ?? (id === FINANZAS ? CURSO_FINANZAS.name : id);
             return (
               <button
-                key={id}
+                key={`${id}|${level}`}
                 type="button"
-                onClick={() => setCursoElegido(id)}
+                onClick={() => setCursoElegido(`${id}|${level}`)}
                 className={`relative flex items-center gap-1.5 px-3.5 py-2 font-semibold rounded-lg cursor-pointer whitespace-nowrap transition-all ${
                   activo ? 'text-white' : 'text-slate-400 light:text-slate-600 hover:text-slate-200 light:hover:text-slate-800'
                 }`}

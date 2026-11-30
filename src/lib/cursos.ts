@@ -48,9 +48,17 @@ export function inscripcionesDe(u: { level?: number; inscripciones?: Inscripcion
   return [{ course: FINANZAS, level: u.level ?? 0 }];
 }
 
-/** Nivel del alumno en un curso, o undefined si no lo cursa. */
+/**
+ * Niveles del alumno en un curso, de menor a mayor. Vacío si no lo cursa.
+ * Un alumno puede hacer más de un nivel del mismo curso: cada nivel es una
+ * inscripción aparte, con el mismo curso.
+ */
+export const nivelesEn = (u: { level?: number; inscripciones?: Inscripcion[] }, course: string): number[] =>
+  Array.from(new Set(inscripcionesDe(u).filter((i) => i.course === course).map((i) => i.level))).sort((a, b) => a - b);
+
+/** El primer nivel del alumno en un curso (el más bajo), o undefined si no lo cursa. */
 export const nivelEn = (u: { level?: number; inscripciones?: Inscripcion[] }, course: string) =>
-  inscripcionesDe(u).find((i) => i.course === course)?.level;
+  nivelesEn(u, course)[0];
 
 /** Color de un nivel: Finanzas usa uno por nivel; los demás cursos, el suyo. */
 export const acentoDeNivel = (curso: Curso | undefined, level: number) =>

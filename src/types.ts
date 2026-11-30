@@ -21,11 +21,17 @@ export interface Curso {
 export interface User {
   email: string;
   name: string;
-  role: 'admin' | 'directivo' | 'alumno' | 'pausado';
+  role: 'admin' | 'directivo' | 'docente' | 'alumno' | 'pausado';
   initials: string;
   /** Nivel en Finanzas. Se conserva para las cuentas de antes de los cursos. */
   level?: number;
   school?: string;
+  /**
+   * Docentes y directivos que trabajan en más de un colegio: todos sus colegios.
+   * `school` queda como el primero, para lo que todavía lee un solo colegio.
+   * Los alumnos no lo usan: van a un solo colegio.
+   */
+  colegios?: string[];
   /** Cursos que hace. Sin esta lista, el alumno está en Finanzas, en `level`. */
   inscripciones?: Inscripcion[];
 }

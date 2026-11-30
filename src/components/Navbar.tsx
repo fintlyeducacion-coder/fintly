@@ -26,6 +26,12 @@ const ROLE_CONFIG: Record<string, { label: string; dot: string; avatar: string; 
     avatar: 'from-indigo-500 to-blue-600',
     badge: 'text-indigo-400 light:text-indigo-600',
   },
+  docente: {
+    label: 'Docente',
+    dot: 'bg-sky-400',
+    avatar: 'from-sky-500 to-cyan-600',
+    badge: 'text-sky-400 light:text-sky-600',
+  },
   alumno: {
     label: 'Alumno',
     dot: 'bg-emerald-400',

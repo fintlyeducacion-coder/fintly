@@ -10,6 +10,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { ASSOCIATED_SCHOOLS, SIN_ASIGNAR, COLEGIO_INTERNO } from './data';
 import { ClassItem, User, Student, ActivitySubmission, Curso, Inscripcion } from './types';
 import { FINANZAS, alcanceDeCurso, cursoDe, idDeCurso, inscripcionesDe, listaDeCursos } from './lib/cursos';
+import { colegiosDe, esEquipoDeColegio } from './lib/roles';
 
 // Componentes modulares
 import Background from './components/Background';
@@ -76,7 +77,7 @@ export default function App() {
   const [currentView, setCurrentView] = useState<'login' | 'dashboard' | 'classview' | 'progress' | 'admin' | 'pausado'>(() => {
     if (DEV_BYPASS_USER) {
       if (DEV_BYPASS_USER.role === 'admin') return 'admin';
-      if (DEV_BYPASS_USER.role === 'directivo') return 'progress';
+      if (esEquipoDeColegio(DEV_BYPASS_USER.role)) return 'progress';
       return 'dashboard';
     }
     // Sin bypass arrancamos siempre en login: onAuthStateChanged decide a donde va
@@ -187,7 +188,7 @@ export default function App() {
 
           // Si el usuario tiene rol de admin/directivo en Firestore (sea demo o no),
           // eliminamos cualquier registro existente en la colección 'students' para limpiarlo de la lista de alumnos.
-          if (userProfile && (userProfile.role === 'admin' || userProfile.role === 'directivo')) {
+          if (userProfile && (userProfile.role === 'admin' || esEquipoDeColegio(userProfile.role))) {
             try {
               const studentDocId = cleanEmail.replace(/[^a-zA-Z0-9_.-]/g, '_');
               const studentDocRef = doc(db, 'students', studentDocId);
@@ -283,7 +284,7 @@ export default function App() {
           // Enrutar al panel correspondiente de forma automática
           if (userProfile.role === 'admin') {
             setCurrentView('admin');
-          } else if (userProfile.role === 'directivo') {
+          } else if (esEquipoDeColegio(userProfile.role)) {
             setCurrentView('progress');
           } else if (userProfile.role === 'pausado') {
             setCurrentView('pausado');
@@ -335,11 +336,13 @@ export default function App() {
     if (currentUser.role === 'admin') {
       // El admin administra la biblioteca completa y todas las publicaciones.
       classesQuery = collection(db, 'classes');
-    } else if (currentUser.role === 'directivo') {
-      if (!currentUser.school) { setClasses([]); return; }
+    } else if (esEquipoDeColegio(currentUser.role)) {
+      // Docentes y directivos pueden estar en varios colegios: las clases de todos.
+      const suyos = colegiosDe(currentUser);
+      if (suyos.length === 0) { setClasses([]); return; }
       classesQuery = query(
         collection(db, 'classes'),
-        where('school', '==', currentUser.school)
+        suyos.length === 1 ? where('school', '==', suyos[0]) : where('school', 'in', suyos.slice(0, 30))
       );
     } else {
       // Alumno: las clases de su colegio. Ya no se filtra por nivel: puede
@@ -389,7 +392,7 @@ export default function App() {
     }
 
     let submissionsQuery;
-    if (currentUser.role === 'admin' || currentUser.role === 'directivo') {
+    if (currentUser.role === 'admin' || esEquipoDeColegio(currentUser.role)) {
       submissionsQuery = collection(db, 'submissions');
     } else {
       submissionsQuery = query(
@@ -405,7 +408,7 @@ export default function App() {
       });
       setSubmissions(loaded);
     }, (error) => {
-      if (currentUserRef.current?.role !== 'admin' && currentUserRef.current?.role !== 'directivo') {
+      if (currentUserRef.current?.role !== 'admin' && !esEquipoDeColegio(currentUserRef.current?.role)) {
         console.warn("Ignored collection-level submissions error for non-staff:", error);
         return;
       }
@@ -491,7 +494,7 @@ export default function App() {
         // Si cambió el rol, hay que llevarlo a la pantalla que le corresponde
         if (perfil.role !== anterior.role) {
           if (perfil.role === 'admin') setCurrentView('admin');
-          else if (perfil.role === 'directivo') setCurrentView('progress');
+          else if (esEquipoDeColegio(perfil.role)) setCurrentView('progress');
           else if (perfil.role === 'pausado') setCurrentView('pausado');
           else setCurrentView('dashboard');
         }
@@ -551,7 +554,7 @@ export default function App() {
     }
 
     // SI NO ES STAFF, SOLO ESCUCHAR SU PROPIO REGISTRO DE ALUMNO (EVITA ERROR DE PERMISOS DE COLECCIÓN COMPLETA)
-    if (currentUser.role !== 'admin' && currentUser.role !== 'directivo') {
+    if (currentUser.role !== 'admin' && !esEquipoDeColegio(currentUser.role)) {
       const studentDocId = currentUser.email.toLowerCase().replace(/[^a-zA-Z0-9_.-]/g, '_');
       const studentDocRef = doc(db, 'students', studentDocId);
       const unsubscribeSelf = onSnapshot(studentDocRef, (snap) => {
@@ -605,7 +608,7 @@ export default function App() {
       });
       setStudentsByState(loaded);
     }, (error) => {
-      if (currentUserRef.current?.role !== 'admin' && currentUserRef.current?.role !== 'directivo') {
+      if (currentUserRef.current?.role !== 'admin' && !esEquipoDeColegio(currentUserRef.current?.role)) {
          console.warn("Ignored collection-level students error for non-staff:", error);
          return;
       }
@@ -777,7 +780,7 @@ export default function App() {
     if (!currentUser) return;
     if (currentUser.role === 'admin') {
       setCurrentView('admin');
-    } else if (currentUser.role === 'directivo') {
+    } else if (esEquipoDeColegio(currentUser.role)) {
       setCurrentView('progress');
     } else {
       setCurrentView('dashboard');
@@ -1104,14 +1107,17 @@ export default function App() {
     return resumen;
   };
 
-  // Aprobar un usuario con rol 'pausado' y asignarle un rol y curso formal
+  // Aprobar un usuario con rol 'pausado' y asignarle un rol y curso formal.
+  // También cambia el rol de una cuenta ya habilitada ('pausado' = quitarle el acceso).
   const handleApproveUser = async (
     email: string,
-    targetRole: 'alumno' | 'directivo' | 'admin',
+    targetRole: 'alumno' | 'directivo' | 'docente' | 'admin' | 'pausado',
     level?: number,
     school?: string,
     /** Cursos que hace el alumno, cada uno con su nivel. */
-    inscripciones?: Inscripcion[]
+    inscripciones?: Inscripcion[],
+    /** Colegios de un docente o directivo (uno o más). */
+    colegios?: string[]
   ) => {
     try {
       const cleanEmail = email.toLowerCase().trim();
@@ -1125,8 +1131,8 @@ export default function App() {
       let finalSchool = school || existingData.school || SIN_ASIGNAR;
       if (targetRole === 'admin') {
         finalSchool = 'Fintly Campus Virtual';
-      } else if (targetRole === 'directivo') {
-        finalSchool = school || existingData.school || SIN_ASIGNAR;
+      } else if (esEquipoDeColegio(targetRole)) {
+        finalSchool = colegios?.[0] || school || existingData.school || SIN_ASIGNAR;
       } else if (targetRole === 'alumno') {
         finalSchool = school || existingData.school || SIN_ASIGNAR;
       }
@@ -1134,8 +1140,11 @@ export default function App() {
       // `level` sigue siendo el nivel en Finanzas (lo usan las cuentas de
       // antes de los cursos); la lista completa va en `inscripciones`.
       const nivelFinanzas = inscripciones?.find((i) => i.course === FINANZAS)?.level;
+      // La lista de colegios es sólo para docentes y directivos.
+      const { colegios: _colegiosViejos, ...sinColegios } = existingData;
       const updatedUser: User = {
-        ...existingData,
+        ...sinColegios,
+        ...(esEquipoDeColegio(targetRole) && colegios && colegios.length > 0 ? { colegios } : {}),
         role: targetRole,
         level: nivelFinanzas ?? (level !== undefined ? level : (existingData.level || 0)),
         school: finalSchool,
@@ -1144,6 +1153,16 @@ export default function App() {
 
       await setDoc(userRef, updatedUser);
       console.log(`Successfully approved user ${cleanEmail} to role ${targetRole} for school ${finalSchool}`);
+
+      // Si deja de ser alumno, se borra su ficha de alumno: si no, seguiría
+      // contando en las métricas y en el panel del docente. Sus entregas
+      // quedan, y si vuelve a ser alumno la ficha se arma de nuevo.
+      if (targetRole !== 'alumno' && existingData.role === 'alumno') {
+        const studentDocId = cleanEmail.replace(/[^a-zA-Z0-9_.-]/g, '_');
+        await deleteDoc(doc(db, 'students', studentDocId)).catch((err) =>
+          console.warn('No se pudo borrar la ficha de alumno al cambiar el rol:', err)
+        );
+      }
 
       // Si es aprobado como alumno, asegurarse de que exista su registro en la colección 'students'
       if (targetRole === 'alumno') {
@@ -1476,7 +1495,7 @@ export default function App() {
                   cursos={cursos}
                   submissions={submissions}
                   classes={classes}
-                  role={currentUser.role as 'directivo'}
+                  role={currentUser.role as 'directivo' | 'docente'}
                   user={currentUser}
                   onSaveSubmission={handleSaveSubmission}
                 />

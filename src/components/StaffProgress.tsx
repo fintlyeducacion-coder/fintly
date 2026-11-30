@@ -4,9 +4,11 @@ import {
   Users, Search, ArrowLeft, CheckCircle2, Award, 
   MessageSquare, ChevronRight, ClipboardList, AlertCircle } from 'lucide-react';
 import { Student, ActivitySubmission, ClassItem, User, Curso } from '../types';
-import { FINANZAS, CURSO_FINANZAS, cursoDe, cursoDeEntrega, nivelEn, nivelesDe } from '../lib/cursos';
+import { FINANZAS, CURSO_FINANZAS, cursoDe, cursoDeEntrega, nivelEn, nivelesDe, nivelesEn } from '../lib/cursos';
 import { calcularProgresos } from '../lib/recorrido';
 import { ASSOCIATED_SCHOOLS, normalizarNota } from '../data';
+import ResumenAdmin from './ResumenAdmin';
+import { colegiosDe } from '../lib/roles';
 
 interface StaffProgressProps {
   /** Alumnos tal como están guardados; el avance se calcula acá, por curso. */
@@ -14,7 +16,8 @@ interface StaffProgressProps {
   cursos?: Curso[];
   submissions: ActivitySubmission[];
   classes: ClassItem[];
-  role: 'directivo';
+  /** Directivo: métricas del colegio + entregas. Docente: sólo entregas y corrección. */
+  role: 'directivo' | 'docente';
   user: User;
   onSaveSubmission?: (sub: ActivitySubmission) => void | Promise<void>;
 }
@@ -48,7 +51,12 @@ export default function StaffProgress({
   // Si el directivo no tiene colegio asignado NO lo mandamos al primero de la
   // lista: veria datos de una institucion que no es la suya. Queda en vacio y
   // la pantalla se lo dice.
-  const directivoSchool = user.school && ASSOCIATED_SCHOOLS.includes(user.school) ? user.school : '';
+  // Un docente o directivo puede trabajar en varios colegios: ve uno por vez y elige cuál.
+  const misColegios = colegiosDe(user).filter((c) => ASSOCIATED_SCHOOLS.includes(c));
+  const claveColegios = misColegios.join('|');
+  const directivoSchool = misColegios[0] ?? '';
+  // El docente ve sólo lo que entregaron los alumnos y lo corrige: sin métricas del colegio.
+  const esDocente = role === 'docente';
   const [selectedSchool, setSelectedSchool] = useState<string>(directivoSchool);
   const [selectedLevel, setSelectedLevel] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -74,8 +82,9 @@ export default function StaffProgress({
   const students = useMemo(
     () =>
       calcularProgresos(alumnosGuardados, todasLasClases, todasLasEntregas, new Date(), cursoElegido)
-        .filter((s) => nivelEn(s, cursoElegido) !== undefined)
-        .map((s) => ({ ...s, level: nivelEn(s, cursoElegido) as number })),
+        .filter((s) => nivelesEn(s, cursoElegido).length > 0)
+        // Un alumno puede hacer más de un nivel: aparece en cada uno.
+        .map((s) => ({ ...s, level: nivelEn(s, cursoElegido) as number, niveles: nivelesEn(s, cursoElegido) })),
     [alumnosGuardados, todasLasClases, todasLasEntregas, cursoElegido]
   );
   // Nombre de cada nivel (el editado o el de siempre); sin nombre propio, el del curso.
@@ -89,10 +98,9 @@ export default function StaffProgress({
   // control y entraba al panel con la lista de alumnos vacia, en vez de ver el
   // aviso de que todavia no tiene institucion vinculada.
   useEffect(() => {
-    setSelectedSchool(
-      user.school && ASSOCIATED_SCHOOLS.includes(user.school) ? user.school : ''
-    );
-  }, [user.school]);
+    setSelectedSchool((actual) => (actual && misColegios.includes(actual) ? actual : misColegios[0] ?? ''));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claveColegios]);
 
   // La normalización de notas vive en data.ts: la usan también ClassView y
   // cualquier otra pantalla que muestre una corrección.
@@ -161,7 +169,7 @@ export default function StaffProgress({
               Todavía no tenés colegio asignado
             </h1>
             <p className="text-sm text-gray-400 light:text-neutral-600 leading-relaxed">
-              Tu cuenta está habilitada como directivo, pero falta vincularla a una
+              Tu cuenta está habilitada como {esDocente ? 'docente' : 'directivo'}, pero falta vincularla a una
               institución. Hasta que eso pase no podemos mostrarte alumnos ni entregas.
             </p>
           </div>
@@ -201,9 +209,38 @@ export default function StaffProgress({
               )}
               <span className="text-gray-300 light:text-neutral-700 font-medium">{selectedSchool}</span>
             </div>
-            <h1 className="font-sans text-2xl sm:text-3xl font-bold text-white light:text-neutral-900 tracking-tight leading-tight">
-              Niveles Disponibles
+            <h1 className="font-display text-2xl sm:text-[28px] font-bold text-white light:text-neutral-900 tracking-tight leading-tight">
+              {esDocente ? `Entregas de ${selectedSchool}` : `Panel de ${selectedSchool}`}
             </h1>
+            <p className="text-[13px] text-slate-400 light:text-neutral-500 mt-1">
+              {esDocente
+                ? 'Elegí un nivel para leer lo que entregaron tus alumnos y corregirlo.'
+                : 'Cómo van tus alumnos, qué falta corregir y en qué clase se traban.'}
+            </p>
+            {/* Varios colegios: se elige cuál ver. Sólo los suyos. */}
+            {misColegios.length > 1 && (
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <span className="text-[12px] text-slate-400 light:text-neutral-500">Colegio</span>
+                <div className="flex flex-wrap bg-white/[0.04] light:bg-neutral-100 p-1 rounded-xl border border-white/[0.06] light:border-neutral-200 gap-1" role="tablist" aria-label="Elegir colegio">
+                  {misColegios.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      role="tab"
+                      aria-selected={c === selectedSchool}
+                      onClick={() => { setSelectedSchool(c); setSelectedLevel(null); }}
+                      className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        c === selectedSchool
+                          ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white'
+                          : 'text-slate-400 hover:text-white light:text-neutral-600 light:hover:text-neutral-900'
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Selector de curso: sólo si hay más de uno */}
@@ -237,9 +274,34 @@ export default function StaffProgress({
           )}
         </div>
 
+        {/* Métricas del colegio (sólo directivo): las mismas del admin, sólo de este colegio */}
+        {!esDocente && (
+        <div className="mb-12">
+          <ResumenAdmin
+            cursos={cursos}
+            curso={cursoElegido}
+            onCurso={setCursoElegido}
+            students={alumnosGuardados}
+            classes={todasLasClases}
+            submissions={todasLasEntregas}
+            colegios={[selectedSchool]}
+            colegio={selectedSchool}
+          />
+        </div>
+        )}
+
+        {/* Al docente ya se lo dice el subtítulo de arriba */}
+        {!esDocente && (
+          <div className="mb-4">
+            <h2 className="font-display text-[17px] font-bold text-white light:text-neutral-900">Niveles</h2>
+            <p className="text-[12px] text-slate-400 light:text-neutral-500 mt-0.5">
+              Entrá a un nivel para ver a cada alumno, leer sus respuestas y corregirlas.
+            </p>
+          </div>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {niveles.map((course) => {
-            const levelStudents = schoolStudents.filter(s => s.level === course.id);
+            const levelStudents = schoolStudents.filter(s => s.niveles.includes(course.id));
             const levelSubmissions = schoolSubmissions.filter(sub => sub.classLevel === course.id);
             const pendingCorrectionCount = levelSubmissions.filter(sub => !sub.grade).length;
 
@@ -293,9 +355,13 @@ export default function StaffProgress({
   }
 
   const courseDetail = niveles[selectedLevel] || niveles[0];
-  const studentsInScope = students.filter(s => 
-    s.school?.toLowerCase() === selectedSchool.toLowerCase() && s.level === selectedLevel
-  );
+  // El avance de cada alumno, sólo en ESTE nivel: si hace dos, no se suman acá.
+  const studentsInScope = calcularProgresos(
+    students
+      .filter(s => s.school?.toLowerCase() === selectedSchool.toLowerCase() && s.niveles.includes(selectedLevel))
+      .map(s => ({ ...s, inscripciones: [{ course: cursoElegido, level: selectedLevel }] })),
+    todasLasClases, todasLasEntregas, new Date(), cursoElegido
+  ).map(s => ({ ...s, level: selectedLevel }));
   const emailsInScope = new Set(studentsInScope.map(s => s.email?.toLowerCase().trim()));
   const submissionsInScope = submissions.filter(sub => 
     sub.classLevel === selectedLevel && emailsInScope.has(sub.studentEmail?.toLowerCase().trim())

@@ -8,11 +8,15 @@ import {
 } from 'lucide-react';
 import { ClassItem, Student, ActivitySubmission, User, Curso, Inscripcion } from '../types';
 import { FINANZAS, CURSO_FINANZAS, cursoDe, inscripcionesDe, nivelesDe, nombreModulo } from '../lib/cursos';
-import { metricasDeCurso } from '../lib/metricas';
+import ResumenAdmin from './ResumenAdmin';
+import { CursosProximamente } from './StudentDashboard';
 import NuevoCurso from './NuevoCurso';
 import EditarCurso from './EditarCurso';
 import ClassModal from './ClassModal';
 import ClassView from './ClassView';
+import SelectorNiveles from './SelectorNiveles';
+import SelectorMultiple from './SelectorMultiple';
+import { colegiosDe, esEquipoDeColegio } from '../lib/roles';
 import PublicarClase from './PublicarClase';
 import { COURSES, ASSOCIATED_SCHOOLS, CLASES_POR_MODULO } from '../data';
 import { entregaEsDeLaClase } from '../classKeys';
@@ -26,7 +30,8 @@ interface AdminPanelProps {
   onSaveClass: (cl: ClassItem, oldKey?: { level: number; module?: number; week: number }) => void | Promise<void>;
   onDeleteClass: (level: number, week: number, school?: string, id?: string, module?: number, course?: string) => void | Promise<void>;
   onAssignClass: (sourceClass: ClassItem, schools: string[], unlockAt: string, deadline: string) => void | Promise<void>;
-  onApproveUser?: (email: string, targetRole: 'alumno' | 'directivo', level?: number, school?: string, inscripciones?: Inscripcion[]) => void | Promise<void>;
+  /** Aprobar una cuenta o cambiarle el rol. 'pausado' le quita el acceso (vuelve a pendientes). */
+  onApproveUser?: (email: string, targetRole: 'alumno' | 'directivo' | 'docente' | 'pausado', level?: number, school?: string, inscripciones?: Inscripcion[], colegios?: string[]) => void | Promise<void>;
   /** Todos los cursos: Finanzas y los creados. */
   cursos?: Curso[];
   /** Crear un curso (sólo admin). Devuelve su id. */
@@ -81,10 +86,13 @@ export default function AdminPanel({
   const [viendo, setViendo] = useState<ClassItem | null>(null);
 
   // Aprobación de usuarios state
-  const [approvalRoles, setApprovalRoles] = useState<Record<string, 'alumno' | 'directivo'>>({});
-  const [approvalLevels, setApprovalLevels] = useState<Record<string, number>>({});
+  const [approvalRoles, setApprovalRoles] = useState<Record<string, 'alumno' | 'directivo' | 'docente'>>({});
+  // Niveles elegidos para cada cuenta pendiente. Arranca vacío: el admin elige uno o más.
+  const [approvalLevels, setApprovalLevels] = useState<Record<string, number[]>>({});
   const [approvalCourses, setApprovalCourses] = useState<Record<string, string>>({});
   const [approvalSchools, setApprovalSchools] = useState<Record<string, string>>({});
+  // Colegios de un docente o directivo que se aprueba. Arranca vacío: el admin elige uno o más.
+  const [approvalColegios, setApprovalColegios] = useState<Record<string, string[]>>({});
 
   // Edicion inline de un usuario ya habilitado (colegio y nivel)
   // Vista de usuarios: null = listado de colegios; string = adentro de uno
@@ -197,36 +205,75 @@ export default function AdminPanel({
   };
   const [editingUser, setEditingUser] = useState<string | null>(null);
   const [editSchool, setEditSchool] = useState<string>('');
+  // Colegios de un docente o directivo: puede tener varios. Arranca con los suyos.
+  const [editColegios, setEditColegios] = useState<string[]>([]);
+  const opcionesColegio = ASSOCIATED_SCHOOLS.map((c) => ({ id: c, etiqueta: c }));
   // Cursos que hace el alumno que se está editando, cada uno con su nivel
-  const [editInscripciones, setEditInscripciones] = useState<Inscripcion[]>([]);
+  // Cursos del alumno que se está editando, cada uno con uno o más niveles.
+  const [editCursos, setEditCursos] = useState<{ course: string; niveles: number[] }[]>([]);
+  // Rol de la cuenta que se está editando. 'pausado' = sin acceso (vuelve a pendientes).
+  const [editRole, setEditRole] = useState<'alumno' | 'directivo' | 'docente' | 'pausado'>('alumno');
 
   const abrirEdicion = (u: User) => {
     setEditingUser(u.email);
+    setEditRole(u.role === 'directivo' || u.role === 'docente' ? u.role : 'alumno');
     setEditSchool(ASSOCIATED_SCHOOLS.includes(u.school || '') ? (u.school as string) : ASSOCIATED_SCHOOLS[0]);
-    setEditInscripciones(inscripcionesDe(u));
+    setEditColegios(colegiosDe(u).filter((c) => ASSOCIATED_SCHOOLS.includes(c)));
+    const agrupados: { course: string; niveles: number[] }[] = [];
+    for (const i of inscripcionesDe(u)) {
+      const ya = agrupados.find((g) => g.course === i.course);
+      if (ya) { if (!ya.niveles.includes(i.level)) ya.niveles.push(i.level); }
+      else agrupados.push({ course: i.course, niveles: [i.level] });
+    }
+    agrupados.forEach((g) => g.niveles.sort((a, b) => a - b));
+    setEditCursos(agrupados);
   };
 
   const guardarEdicion = async (u: User) => {
     if (!onApproveUser) return;
-    if (u.role === 'alumno') {
-      if (editInscripciones.length === 0) {
+    if (editRole === 'alumno') {
+      if (editCursos.length === 0) {
         alert('El alumno tiene que estar al menos en un curso.');
         return;
       }
-      if (new Set(editInscripciones.map((i) => i.course)).size !== editInscripciones.length) {
-        alert('Hay un curso repetido. Cada curso va una sola vez, con su nivel.');
+      if (new Set(editCursos.map((c) => c.course)).size !== editCursos.length) {
+        alert('Hay un curso repetido. Cada curso va una sola vez; los niveles se marcan adentro.');
         return;
       }
+      if (editCursos.some((c) => c.niveles.length === 0)) {
+        alert('Cada curso tiene que tener al menos un nivel elegido.');
+        return;
+      }
+    }
+    const editInscripciones: Inscripcion[] = editCursos.flatMap((c) => c.niveles.map((level) => ({ course: c.course, level })));
+    if (esEquipoDeColegio(editRole) && editColegios.length === 0) {
+      alert('Elegí al menos un colegio.');
+      return;
+    }
+    // Lo que se muestra en la confirmación: el colegio del alumno, o los del docente/directivo.
+    const lugar = esEquipoDeColegio(editRole) ? editColegios.join(', ') : editSchool;
+    // Cambiar el rol cambia lo que la persona ve al entrar: se confirma con lo que pasa.
+    if (editRole !== u.role) {
+      const nombreRol = { alumno: 'Alumno', directivo: 'Directivo', docente: 'Docente', pausado: 'Sin acceso' }[editRole];
+      const efecto = {
+        alumno: 'Va a entrar al panel del alumno, con los cursos y el nivel que elegiste.',
+        directivo: `Va a supervisar ${lugar}: ve las métricas del colegio, a cada alumno y sus respuestas, y puede corregirlas.`,
+        docente: `Va a ver lo que entregan los alumnos de ${lugar} y corregirlo. No ve las métricas del colegio.`,
+        pausado: 'No va a poder entrar al campus. La cuenta vuelve a la lista de pendientes y la podés aprobar de nuevo.',
+      }[editRole];
+      const extra = u.role === 'alumno' ? '\n\nDeja de figurar como alumno. Sus entregas se conservan.' : '';
+      if (!window.confirm(`¿Cambiar el rol de ${u.name} a ${nombreRol}?\n\n${efecto}${extra}`)) return;
     }
     const nivelFinanzas = editInscripciones.find((i) => i.course === FINANZAS)?.level;
     // Reutilizamos el flujo de aprobacion: ya escribe rol, nivel y colegio en users y students
     try {
       await onApproveUser(
         u.email,
-        u.role as 'alumno' | 'directivo',
+        editRole,
         nivelFinanzas,
-        editSchool,
-        u.role === 'alumno' ? editInscripciones : undefined
+        esEquipoDeColegio(editRole) ? editColegios[0] : editSchool,
+        editRole === 'alumno' ? editInscripciones : undefined,
+        esEquipoDeColegio(editRole) ? editColegios : undefined
       );
       setEditingUser(null);
     } catch (e) {
@@ -241,11 +288,8 @@ export default function AdminPanel({
   // Cada curso se mide por separado: sus clases, sus entregas y los alumnos
   // inscriptos en él, cada uno con su nivel en ese curso. Antes se mezclaban
   // las clases de todos los cursos con el nivel de Finanzas del alumno.
+  // Los números se calculan en ResumenAdmin (lib/metricas.ts).
   const [cursoMetricas, setCursoMetricas] = useState<string>(FINANZAS);
-  const metricas = useMemo(
-    () => metricasDeCurso(cursoMetricas, students, classes, submissions, ASSOCIATED_SCHOOLS),
-    [students, classes, submissions, cursoMetricas]
-  );
 
   // Usuarios pendientes de aprobación (role === 'pausado'). Es de todo el campus, no de un curso.
   const pendingUsers = allUsers.filter(u => u.role === 'pausado');
@@ -350,9 +394,18 @@ export default function AdminPanel({
   // ─── HANDLERS DE USUARIOS ─────────────────────────────────────────────────
   const handleApprove = async (email: string) => {
     const role = approvalRoles[email] || 'alumno';
-    const level = approvalLevels[email] ?? 0;
+    const levels = approvalLevels[email] ?? [];
     const course = approvalCourses[email] || FINANZAS;
     const school = approvalSchools[email] || ASSOCIATED_SCHOOLS[0];
+    const colegios = approvalColegios[email] ?? [];
+    if (role === 'alumno' && levels.length === 0) {
+      alert('Elegí al menos un nivel para el alumno.');
+      return;
+    }
+    if (esEquipoDeColegio(role) && colegios.length === 0) {
+      alert('Elegí al menos un colegio.');
+      return;
+    }
 
     setProcessingUser(email);
     try {
@@ -360,9 +413,10 @@ export default function AdminPanel({
         await onApproveUser(
           email,
           role,
-          course === FINANZAS ? level : undefined,
-          school,
-          role === 'alumno' ? [{ course, level }] : undefined
+          course === FINANZAS ? levels[0] : undefined,
+          esEquipoDeColegio(role) ? colegios[0] : school,
+          role === 'alumno' ? levels.map((level) => ({ course, level })) : undefined,
+          esEquipoDeColegio(role) ? colegios : undefined
         );
       }
     } catch (e) {
@@ -401,15 +455,16 @@ export default function AdminPanel({
    */
   const equipoFintly = activeUsers.filter(u => u.role === 'admin');
   const sinColegio = activeUsers.filter(
-    u => u.role !== 'admin' && (!u.school || !ASSOCIATED_SCHOOLS.includes(u.school))
+    u => u.role !== 'admin' && !colegiosDe(u).some((c) => ASSOCIATED_SCHOOLS.includes(c))
   );
 
   const porColegio = ASSOCIATED_SCHOOLS.map(colegio => {
-    const gente = activeUsers.filter(u => u.role !== 'admin' && u.school === colegio);
+    const gente = activeUsers.filter(u => u.role !== 'admin' && colegiosDe(u).includes(colegio));
     return {
       colegio,
       alumnos: gente.filter(u => u.role === 'alumno'),
       directivos: gente.filter(u => u.role === 'directivo'),
+      docentes: gente.filter(u => u.role === 'docente'),
       total: gente.length,
     };
   });
@@ -419,7 +474,7 @@ export default function AdminPanel({
     ? equipoFintly
     : colegioAbierto === '__sin__'
     ? sinColegio
-    : activeUsers.filter(u => u.role !== 'admin' && u.school === colegioAbierto);
+    : activeUsers.filter(u => u.role !== 'admin' && colegiosDe(u).includes(colegioAbierto));
 
   const genteVisible = genteDelColegioAbierto.filter(u =>
     u.name.toLowerCase().includes(userSearchQuery.toLowerCase()) ||
@@ -430,7 +485,7 @@ export default function AdminPanel({
     u.name.toLowerCase().includes(userSearchQuery.toLowerCase()) ||
     u.email.toLowerCase().includes(userSearchQuery.toLowerCase()) ||
     u.role.toLowerCase().includes(userSearchQuery.toLowerCase()) ||
-    (u.school && u.school.toLowerCase().includes(userSearchQuery.toLowerCase()))
+    colegiosDe(u).some((c) => c.toLowerCase().includes(userSearchQuery.toLowerCase()))
   );
 
   return (
@@ -438,25 +493,20 @@ export default function AdminPanel({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-white/5 light:border-neutral-200 pb-6 mb-8 gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-0.5">
-            <h1 className="font-display text-2xl font-bold tracking-tight text-white light:text-neutral-900">
-              Campus <span className="gradient-text-brand">Admin</span>
-            </h1>
-            <span className="px-2 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider rounded-md bg-violet-500/10 text-violet-400 border border-violet-500/20">
-              Gestión & Negocio
-            </span>
-          </div>
-          <p className="text-gray-400 light:text-neutral-500 text-xs">
-            Supervisión integral del negocio, aprobación de cuentas y biblioteca de contenidos.
+          <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-white light:text-neutral-900">
+            Panel de administración
+          </h1>
+          <p className="text-slate-400 light:text-neutral-500 text-[13px] mt-1">
+            Cómo va cada curso, las clases que se publican y las cuentas nuevas.
           </p>
         </div>
 
         {/* Navigation Tabs */}
         <div className="flex w-full sm:w-auto sm:self-start max-w-full bg-[#14132b]/40 light:bg-neutral-100/80 backdrop-blur-xl p-1 rounded-2xl border border-white/5 light:border-neutral-200 gap-1 relative z-10 shadow-lg">
           {([
-            { key: 'negocio', label: 'Dashboard Negocio', corto: 'Negocio', icon: BarChart3, alert: false },
-            { key: 'clases', label: 'Biblioteca Syllabus', corto: 'Biblioteca', icon: BookOpen, alert: false },
-            { key: 'aprobaciones', label: `Aprobaciones (${pendingUsers.length})`, corto: `Cuentas (${pendingUsers.length})`, icon: UserCheck, alert: pendingUsers.length > 0 },
+            { key: 'negocio', label: 'Resumen', corto: 'Resumen', icon: BarChart3, alert: false },
+            { key: 'clases', label: 'Biblioteca de clases', corto: 'Biblioteca', icon: BookOpen, alert: false },
+            { key: 'aprobaciones', label: `Cuentas (${pendingUsers.length})`, corto: `Cuentas (${pendingUsers.length})`, icon: UserCheck, alert: pendingUsers.length > 0 },
           ] as const).map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.key;
@@ -498,185 +548,17 @@ export default function AdminPanel({
             exit={{ opacity: 0, y: -10 }}
             className="space-y-8"
           >
-            {/* Curso que se mide */}
-            {cursos.length > 1 && (
-              <div className="flex bg-[#14132b]/40 light:bg-neutral-100 p-1 rounded-2xl border border-white/5 light:border-neutral-200 gap-1 max-w-full w-fit overflow-x-auto no-scrollbar">
-                {cursos.map((c) => (
-                  <button
-                    key={c.id}
-                    onClick={() => setCursoMetricas(c.id)}
-                    className={`px-4 py-2.5 text-xs font-bold rounded-xl whitespace-nowrap cursor-pointer transition-all ${
-                      cursoMetricas === c.id
-                        ? `bg-gradient-to-r ${c.accent} text-white shadow-md`
-                        : 'text-gray-400 light:text-neutral-600 hover:text-white'
-                    }`}
-                  >
-                    {c.name}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Top Metric Cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="rounded-2xl border border-violet-500/20 bg-white/[0.02] light:bg-white p-5 flex flex-col justify-between shadow-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">Total Alumnos</span>
-                  <div className="p-2 rounded-xl bg-violet-500/10 text-violet-400">
-                    <Users className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-3">
-                  <span className="text-3xl font-bold font-display text-white light:text-neutral-900">{metricas.alumnos}</span>
-                  <p className="text-[11px] text-gray-500 light:text-neutral-400 mt-0.5">Inscriptos en el curso</p>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-sky-500/20 bg-white/[0.02] light:bg-white p-5 flex flex-col justify-between shadow-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">Colegios Activos</span>
-                  <div className="p-2 rounded-xl bg-sky-500/10 text-sky-400">
-                    <School className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-3">
-                  <span className="text-3xl font-bold font-display text-white light:text-neutral-900">{metricas.colegiosConAlumnos}</span>
-                  <p className="text-[11px] text-gray-500 light:text-neutral-400 mt-0.5">Instituciones vinculadas</p>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-emerald-500/20 bg-white/[0.02] light:bg-white p-5 flex flex-col justify-between shadow-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">Progreso Promedio</span>
-                  <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400">
-                    <TrendingUp className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-3">
-                  <span className="text-3xl font-bold font-display text-emerald-400 light:text-emerald-600">{metricas.progresoPromedio === null ? '—' : `${metricas.progresoPromedio}%`}</span>
-                  <p className="text-[11px] text-gray-500 light:text-neutral-400 mt-0.5">Completitud del curso</p>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-amber-500/20 bg-white/[0.02] light:bg-white p-5 flex flex-col justify-between shadow-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-slate-400">Por Aprobar</span>
-                  <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400">
-                    <Clock className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-3">
-                  <span className="text-3xl font-bold font-display text-amber-400 light:text-amber-600">{pendingUsers.length}</span>
-                  <p className="text-[11px] text-gray-500 light:text-neutral-400 mt-0.5">Usuarios en revisión</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Dos Tasas de Efectividad de Entregas (Calculadas sobre actividades con deadline vencido) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="rounded-2xl border border-white/5 light:border-neutral-200 bg-[#121124]/40 light:bg-white p-6 shadow-md relative overflow-hidden">
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-400 block">
-                      Puntualidad de Entregas
-                    </span>
-                    <h3 className="text-lg font-bold text-white light:text-neutral-900 mt-0.5">
-                      Efectividad a Tiempo
-                    </h3>
-                  </div>
-                  <div className="px-3 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-mono font-bold text-sm">
-                    {metricas.pctATiempo === null ? '—' : `${metricas.pctATiempo}%`}
-                  </div>
-                </div>
-                <p className="text-xs text-gray-400 light:text-neutral-500 mb-4 leading-relaxed">
-                  Porcentaje de entregas realizadas <strong>antes o en la fecha límite</strong> sobre todas las actividades académicas con deadline vencido.
-                </p>
-                <div className="w-full h-2.5 rounded-full bg-neutral-800 light:bg-neutral-200 overflow-hidden">
-                  <div 
-                    className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full transition-all duration-500" 
-                    style={{ width: `${Math.min(100, Math.max(0, metricas.pctATiempo ?? 0))}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-[11px] font-mono text-gray-500 mt-2">
-                  <span>A tiempo: {metricas.aTiempo}</span>
-                  <span>Exigidas: {metricas.esperadas}</span>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-white/5 light:border-neutral-200 bg-[#121124]/40 light:bg-white p-6 shadow-md relative overflow-hidden">
-                <div className="flex items-center justify-between mb-4">
-                  <div>
-                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-sky-400 block">
-                      Cumplimiento Global
-                    </span>
-                    <h3 className="text-lg font-bold text-white light:text-neutral-900 mt-0.5">
-                      Efectividad de Entrega Total
-                    </h3>
-                  </div>
-                  <div className="px-3 py-1 rounded-xl bg-sky-500/10 border border-sky-500/20 text-sky-400 font-mono font-bold text-sm">
-                    {metricas.pctEntregadas === null ? '—' : `${metricas.pctEntregadas}%`}
-                  </div>
-                </div>
-                <p className="text-xs text-gray-400 light:text-neutral-500 mb-4 leading-relaxed">
-                  Porcentaje de entregas completadas en algún momento (tanto a tiempo como tarde) respecto a las clases con fecha vencida.
-                </p>
-                <div className="w-full h-2.5 rounded-full bg-neutral-800 light:bg-neutral-200 overflow-hidden">
-                  <div 
-                    className="h-full bg-gradient-to-r from-sky-500 to-indigo-500 rounded-full transition-all duration-500" 
-                    style={{ width: `${Math.min(100, Math.max(0, metricas.pctEntregadas ?? 0))}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-[11px] font-mono text-gray-500 mt-2">
-                  <span>Entregadas: {metricas.entregadas}</span>
-                  <span>Exigidas: {metricas.esperadas}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Desglose por Colegio */}
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-violet-400">
-                    Distribución Institucional
-                  </span>
-                  <h3 className="text-base font-bold text-white light:text-neutral-900">
-                    Alumnos y Progreso por Colegio
-                  </h3>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {metricas.porColegio.map(sc => (
-                  <div
-                    key={sc.nombre}
-                    className="rounded-2xl border border-white/5 light:border-neutral-200 bg-[#121124]/30 light:bg-white p-5 hover:border-violet-500/30 transition-all"
-                  >
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-xl bg-violet-500/10 border border-violet-500/20 text-violet-400 flex items-center justify-center">
-                          <School className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <h4 className="font-bold text-white light:text-neutral-900 text-sm">{sc.nombre}</h4>
-                          <span className="text-[11px] text-gray-500 font-mono">{sc.alumnos} alumnos</span>
-                        </div>
-                      </div>
-                      <span className="text-xs font-mono font-bold text-emerald-400">{sc.progresoPromedio === null ? '—' : `${sc.progresoPromedio}%`}</span>
-                    </div>
-
-                    <div className="w-full h-1.5 rounded-full bg-neutral-800 light:bg-neutral-200 overflow-hidden mb-3">
-                      <div className="h-full bg-violet-500 rounded-full" style={{ width: `${sc.progresoPromedio ?? 0}%` }} />
-                    </div>
-
-                    <div className="flex justify-between text-[10px] font-mono text-gray-400">
-                      <span className="text-emerald-400/90">{sc.alDia} al día</span>
-                      <span className="text-amber-400/90">{sc.demorados} con pendientes</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <ResumenAdmin
+              cursos={cursos}
+              curso={cursoMetricas}
+              onCurso={setCursoMetricas}
+              students={students}
+              classes={classes}
+              submissions={submissions}
+              colegios={ASSOCIATED_SCHOOLS}
+              pendientes={pendingUsers.length}
+              onVerCuentas={() => setActiveTab('aprobaciones')}
+            />
           </motion.div>
         )}
 
@@ -691,14 +573,11 @@ export default function AdminPanel({
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/5 light:border-neutral-200">
               <div>
-                <span className="text-[10px] uppercase font-bold tracking-widest text-violet-400 font-mono">
-                  Gestión de Contenidos Base
-                </span>
-                <h2 className="text-lg font-bold text-white light:text-neutral-900 mt-0.5">
-                  Biblioteca Syllabus
+                <h2 className="font-display text-[17px] font-bold text-white light:text-neutral-900">
+                  Biblioteca de clases
                 </h2>
-                <p className="text-xs text-gray-400 light:text-neutral-500">
-                  Estructura las clases del programa general y asígnalas a los colegios.
+                <p className="text-[12px] text-slate-400 light:text-neutral-500 mt-0.5">
+                  Armá las clases de cada curso y publicalas en los colegios. Abajo están los cursos que los alumnos ven como Próximamente.
                 </p>
               </div>
             </div>
@@ -895,6 +774,24 @@ export default function AdminPanel({
                 </div>
               </div>
             )}
+            {/* Cursos que los alumnos ven en "Próximamente" (las mismas tarjetas) */}
+            <details className="group rounded-2xl border border-white/[0.07] light:border-neutral-200 bg-white/[0.02] light:bg-white">
+              <summary className="flex items-center gap-3 p-4 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+                <span className="w-10 h-10 rounded-xl flex items-center justify-center bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30 light:bg-amber-100 light:text-amber-700 light:ring-amber-200 shrink-0">
+                  <Sparkles className="w-5 h-5" />
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-[14px] font-semibold text-white light:text-neutral-900">Próximamente</span>
+                  <span className="block text-[12px] text-slate-400 light:text-neutral-500">
+                    Los cursos que ven los alumnos en el botón Próximamente de su panel. Esta lista se cambia en el código (src/data.ts).
+                  </span>
+                </span>
+                <ChevronDown className="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180 shrink-0" />
+              </summary>
+              <div className="px-4 pb-4">
+                <CursosProximamente />
+              </div>
+            </details>
           </motion.div>
         )}
 
@@ -910,14 +807,11 @@ export default function AdminPanel({
             {/* Header & Search */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/5 light:border-neutral-200">
               <div>
-                <span className="text-[10px] uppercase font-bold tracking-widest text-violet-400 font-mono">
-                  Control de Accesos • Exclusivo Administrador
-                </span>
-                <h2 className="text-lg font-bold text-white light:text-neutral-900 mt-0.5">
-                  Aprobación de Usuarios Pendientes
+                <h2 className="font-display text-[17px] font-bold text-white light:text-neutral-900">
+                  Cuentas
                 </h2>
-                <p className="text-xs text-gray-400 light:text-neutral-500">
-                  Habilita cuentas registradas asignándoles rol (<strong className="text-violet-300">Alumno</strong> o <strong className="text-indigo-300">Directivo</strong>), nivel y colegio.
+                <p className="text-[12px] text-slate-400 light:text-neutral-500 mt-0.5">
+                  Aprobá las cuentas nuevas. En las que ya están habilitadas, tocá <strong className="text-slate-200 light:text-neutral-800">Editar</strong> para cambiar el rol (Alumno, Docente, Directivo o Sin acceso), el colegio o los cursos.
                 </p>
               </div>
 
@@ -949,7 +843,7 @@ export default function AdminPanel({
                 <div className="space-y-3">
                   {filteredPending.map(u => {
                     const selectedRole = approvalRoles[u.email] || 'alumno';
-                    const selectedLevel = approvalLevels[u.email] ?? 0;
+                    const selectedLevels = approvalLevels[u.email] ?? [];
                     const selectedSchool = approvalSchools[u.email] || ASSOCIATED_SCHOOLS[0];
                     const isProcessing = processingUser === u.email;
 
@@ -970,13 +864,14 @@ export default function AdminPanel({
 
                         {/* Controls: Role, Level, School */}
                         <div className="flex flex-wrap items-center gap-2.5">
-                          {/* Role Selector: ONLY 'alumno' or 'directivo' */}
+                          {/* Rol: alumno, docente o directivo (admin no se asigna desde acá) */}
                           <select
                             value={selectedRole}
-                            onChange={e => setApprovalRoles(prev => ({ ...prev, [u.email]: e.target.value as 'alumno' | 'directivo' }))}
+                            onChange={e => setApprovalRoles(prev => ({ ...prev, [u.email]: e.target.value as 'alumno' | 'directivo' | 'docente' }))}
                             className="px-3 py-1.5 rounded-xl bg-neutral-900 light:bg-neutral-100 border border-white/10 light:border-neutral-300 text-xs text-white light:text-neutral-900 font-medium"
                           >
                             <option value="alumno">Rol: Alumno</option>
+                            <option value="docente">Rol: Docente</option>
                             <option value="directivo">Rol: Directivo</option>
                           </select>
 
@@ -993,29 +888,38 @@ export default function AdminPanel({
                             </select>
                           )}
 
-                          {/* Level Selector (solo si es alumno) */}
+                          {/* Niveles (solo si es alumno): uno o más */}
                           {selectedRole === 'alumno' && (
-                            <select
-                              value={selectedLevel}
-                              onChange={e => setApprovalLevels(prev => ({ ...prev, [u.email]: Number(e.target.value) }))}
-                              className="px-3 py-1.5 rounded-xl bg-neutral-900 light:bg-neutral-100 border border-white/10 light:border-neutral-300 text-xs text-white light:text-neutral-900 font-medium"
-                            >
-                              {COURSES.map(c => (
-                                <option key={c.id} value={c.id}>Nivel {c.id}</option>
-                              ))}
-                            </select>
+                            <SelectorNiveles
+                              compacto
+                              curso={cursos.find((c) => c.id === (approvalCourses[u.email] || FINANZAS))}
+                              value={selectedLevels}
+                              onChange={(niveles) => setApprovalLevels(prev => ({ ...prev, [u.email]: niveles }))}
+                            />
                           )}
 
-                          {/* School Selector */}
-                          <select
-                            value={selectedSchool}
-                            onChange={e => setApprovalSchools(prev => ({ ...prev, [u.email]: e.target.value }))}
-                            className="px-3 py-1.5 rounded-xl bg-neutral-900 light:bg-neutral-100 border border-white/10 light:border-neutral-300 text-xs text-white light:text-neutral-900 font-medium"
-                          >
-                            {ASSOCIATED_SCHOOLS.map(sc => (
-                              <option key={sc} value={sc}>{sc}</option>
-                            ))}
-                          </select>
+                          {/* Colegio: el alumno va a uno; docentes y directivos, a uno o más */}
+                          {selectedRole === 'alumno' ? (
+                            <select
+                              value={selectedSchool}
+                              onChange={e => setApprovalSchools(prev => ({ ...prev, [u.email]: e.target.value }))}
+                              className="px-3 py-1.5 rounded-xl bg-neutral-900 light:bg-neutral-100 border border-white/10 light:border-neutral-300 text-xs text-white light:text-neutral-900 font-medium"
+                            >
+                              {ASSOCIATED_SCHOOLS.map(sc => (
+                                <option key={sc} value={sc}>{sc}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <SelectorMultiple
+                              compacto
+                              opciones={opcionesColegio}
+                              value={approvalColegios[u.email] ?? []}
+                              onChange={(cs) => setApprovalColegios(prev => ({ ...prev, [u.email]: cs }))}
+                              textoVacio="Elegí uno o más colegios"
+                              nombre={['colegio', 'colegios']}
+                              ariaLabel="Colegios de la cuenta"
+                            />
+                          )}
 
                           {/* Action Buttons */}
                           <button
@@ -1056,7 +960,7 @@ export default function AdminPanel({
                   {/* Filas compactas: con 8 items una lista se lee mejor que tarjetas grandes */}
                   <div className="rounded-2xl border border-white/5 light:border-neutral-200 bg-neutral-900/30 light:bg-white overflow-hidden">
                     <div className="divide-y divide-white/5 light:divide-neutral-100">
-                      {porColegio.map(({ colegio, alumnos, directivos, total }) => (
+                      {porColegio.map(({ colegio, alumnos, directivos, docentes, total }) => (
                         <button
                           key={colegio}
                           onClick={() => { setColegioAbierto(colegio); setUserSearchQuery(''); }}
@@ -1075,7 +979,7 @@ export default function AdminPanel({
                               ? 'vacío'
                               : `${alumnos.length} alumno${alumnos.length === 1 ? '' : 's'}${
                                   directivos.length > 0 ? ` · ${directivos.length} dir.` : ''
-                                }`}
+                                }${docentes.length > 0 ? ` · ${docentes.length} doc.` : ''}`}
                           </span>
 
                           <ChevronRight className="w-4 h-4 text-gray-600 group-hover:text-violet-400 group-hover:translate-x-0.5 transition-all shrink-0" />
@@ -1176,6 +1080,7 @@ export default function AdminPanel({
                       <span className={`w-[74px] shrink-0 text-center px-2 py-0.5 rounded-md font-mono text-[9px] uppercase font-bold ${
                         u.role === 'admin' ? 'bg-violet-500/10 text-violet-400 border border-violet-500/20' :
                         u.role === 'directivo' ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20' :
+                        u.role === 'docente' ? 'bg-sky-500/10 text-sky-400 border border-sky-500/20' :
                         'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                       }`}>
                         {u.role}
@@ -1187,10 +1092,10 @@ export default function AdminPanel({
                         </div>
                         <div className="flex items-center gap-2 text-xs text-gray-500 font-mono mt-0.5">
                           <span>{u.email}</span>
-                          {u.school && (
+                          {colegiosDe(u).length > 0 && (
                             <>
                               <span>•</span>
-                              <span>{u.school}</span>
+                              <span>{colegiosDe(u).join(', ')}</span>
                             </>
                           )}
                           {u.role === 'alumno' && (
@@ -1229,51 +1134,97 @@ export default function AdminPanel({
                     </div>
 
                     {editingUser === u.email && (
-                      <div className="px-4 pb-4 -mt-1 flex flex-col sm:flex-row sm:items-end gap-3 bg-violet-500/[0.03] light:bg-violet-50/40 pt-3 border-t border-white/5 light:border-neutral-100">
-                        <label className="flex-1 min-w-0">
-                          <span className="block text-[10px] font-mono font-bold uppercase tracking-widest text-gray-500 mb-1">Colegio</span>
-                          <select
-                            value={editSchool}
-                            onChange={e => setEditSchool(e.target.value)}
-                            className="w-full bg-neutral-900/60 light:bg-white border border-white/10 light:border-neutral-200 rounded-lg px-3 py-2 text-xs text-white light:text-neutral-800 cursor-pointer"
-                          >
-                            {ASSOCIATED_SCHOOLS.map(sc => (
-                              <option key={sc} value={sc}>{sc}</option>
-                            ))}
-                          </select>
-                        </label>
+                      <div className="px-4 pb-4 -mt-1 flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-3 bg-violet-500/[0.03] light:bg-violet-50/40 pt-3 border-t border-white/5 light:border-neutral-100">
+                        <div className="w-full space-y-1.5">
+                          <span className="block text-[12px] font-semibold text-slate-300 light:text-neutral-700">Rol</span>
+                          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Rol de la cuenta">
+                            {([
+                              { id: 'alumno', label: 'Alumno', ayuda: 'Hace los cursos' },
+                              { id: 'docente', label: 'Docente', ayuda: 'Lee y corrige las entregas' },
+                              { id: 'directivo', label: 'Directivo', ayuda: 'Supervisa su colegio: métricas y respuestas' },
+                              { id: 'pausado', label: 'Sin acceso', ayuda: 'No puede entrar' },
+                            ] as const).map((r) => {
+                              const activo = editRole === r.id;
+                              return (
+                                <button
+                                  key={r.id}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={activo}
+                                  onClick={() => setEditRole(r.id)}
+                                  className={`text-left px-3 py-2 rounded-xl border cursor-pointer transition-colors ${
+                                    activo
+                                      ? r.id === 'pausado'
+                                        ? 'border-rose-500/50 bg-rose-500/10 light:bg-rose-50 light:border-rose-300'
+                                        : 'border-violet-500/60 bg-violet-500/15 light:bg-violet-50 light:border-violet-300'
+                                      : 'border-white/10 light:border-neutral-200 hover:bg-white/5 light:hover:bg-neutral-50'
+                                  }`}
+                                >
+                                  <span className={`block text-[12px] font-bold ${activo ? (r.id === 'pausado' ? 'text-rose-200 light:text-rose-700' : 'text-white light:text-violet-800') : 'text-slate-300 light:text-neutral-700'}`}>
+                                    {r.label}
+                                  </span>
+                                  <span className="block text-[11px] text-slate-500 light:text-neutral-500">{r.ayuda}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        {editRole === 'alumno' || editRole === 'pausado' ? (
+                          <label className="flex-1 min-w-0">
+                            <span className="block text-[12px] font-semibold text-slate-300 light:text-neutral-700 mb-1">Colegio</span>
+                            <select
+                              value={editSchool}
+                              onChange={e => setEditSchool(e.target.value)}
+                              className="w-full bg-neutral-900/60 light:bg-white border border-white/10 light:border-neutral-200 rounded-lg px-3 py-2 text-xs text-white light:text-neutral-800 cursor-pointer"
+                            >
+                              {ASSOCIATED_SCHOOLS.map(sc => (
+                                <option key={sc} value={sc}>{sc}</option>
+                              ))}
+                            </select>
+                          </label>
+                        ) : (
+                          <div className="w-full space-y-1">
+                            <span className="block text-[12px] font-semibold text-slate-300 light:text-neutral-700">Colegios</span>
+                            <SelectorMultiple
+                              opciones={opcionesColegio}
+                              value={editColegios}
+                              onChange={setEditColegios}
+                              textoVacio="Elegí uno o más colegios"
+                              nombre={['colegio', 'colegios']}
+                              ariaLabel="Colegios de la cuenta"
+                            />
+                          </div>
+                        )}
 
-                        {u.role === 'alumno' && (
-                          <div className="flex-1 min-w-0 space-y-1.5">
-                            <span className="block text-[10px] font-mono font-bold uppercase tracking-widest text-gray-500">
-                              {cursos.length > 1 ? 'Cursos y nivel' : 'Nivel'}
+                        {editRole === 'alumno' && (
+                          <div className="w-full space-y-2">
+                            <span className="block text-[12px] font-semibold text-slate-300 light:text-neutral-700">
+                              {cursos.length > 1 ? 'Cursos y niveles' : 'Niveles'}
                             </span>
-                            {editInscripciones.map((ins, idx) => (
-                              <div key={idx} className="flex items-center gap-2">
+                            {editCursos.map((c, idx) => (
+                              <div key={idx} className="flex flex-col sm:flex-row sm:items-start gap-2">
                                 {cursos.length > 1 && (
                                   <select
-                                    value={ins.course}
-                                    onChange={e => setEditInscripciones(prev => prev.map((x, i) => i === idx ? { ...x, course: e.target.value } : x))}
-                                    className="flex-1 min-w-0 bg-neutral-900/60 light:bg-white border border-white/10 light:border-neutral-200 rounded-lg px-3 py-2 text-xs text-white light:text-neutral-800 cursor-pointer"
+                                    value={c.course}
+                                    onChange={e => setEditCursos(prev => prev.map((x, i) => i === idx ? { ...x, course: e.target.value } : x))}
+                                    className="sm:w-48 shrink-0 bg-neutral-900/60 light:bg-white border border-white/10 light:border-neutral-200 rounded-lg px-3 py-2 text-xs text-white light:text-neutral-800 cursor-pointer"
                                   >
-                                    {cursos.map(c => (
-                                      <option key={c.id} value={c.id}>{c.name}</option>
+                                    {cursos.map(cu => (
+                                      <option key={cu.id} value={cu.id}>{cu.name}</option>
                                     ))}
                                   </select>
                                 )}
-                                <select
-                                  value={ins.level}
-                                  onChange={e => setEditInscripciones(prev => prev.map((x, i) => i === idx ? { ...x, level: Number(e.target.value) } : x))}
-                                  className="w-28 shrink-0 bg-neutral-900/60 light:bg-white border border-white/10 light:border-neutral-200 rounded-lg px-3 py-2 text-xs text-white light:text-neutral-800 cursor-pointer"
-                                >
-                                  {[0, 1, 2, 3].map(n => (
-                                    <option key={n} value={n}>Nivel {n}</option>
-                                  ))}
-                                </select>
-                                {editInscripciones.length > 1 && (
+                                <div className="flex-1 min-w-0">
+                                  <SelectorNiveles
+                                    curso={cursos.find((cu) => cu.id === c.course)}
+                                    value={c.niveles}
+                                    onChange={(niveles) => setEditCursos(prev => prev.map((x, i) => i === idx ? { ...x, niveles } : x))}
+                                  />
+                                </div>
+                                {editCursos.length > 1 && (
                                   <button
-                                    onClick={() => setEditInscripciones(prev => prev.filter((_, i) => i !== idx))}
-                                    className="p-1.5 text-gray-500 hover:text-rose-400 rounded-lg hover:bg-rose-500/10 cursor-pointer shrink-0"
+                                    onClick={() => setEditCursos(prev => prev.filter((_, i) => i !== idx))}
+                                    className="self-start p-2 text-gray-500 hover:text-rose-400 rounded-lg hover:bg-rose-500/10 cursor-pointer shrink-0"
                                     title="Sacarlo de este curso"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -1281,11 +1232,11 @@ export default function AdminPanel({
                                 )}
                               </div>
                             ))}
-                            {cursos.length > 1 && editInscripciones.length < cursos.length && (
+                            {cursos.length > 1 && editCursos.length < cursos.length && (
                               <button
                                 onClick={() => {
-                                  const libre = cursos.find(c => !editInscripciones.some(i => i.course === c.id));
-                                  if (libre) setEditInscripciones(prev => [...prev, { course: libre.id, level: 0 }]);
+                                  const libre = cursos.find(cu => !editCursos.some(c => c.course === cu.id));
+                                  if (libre) setEditCursos(prev => [...prev, { course: libre.id, niveles: [] }]);
                                 }}
                                 className="text-[11px] font-semibold text-violet-400 light:text-violet-600 hover:underline cursor-pointer"
                               >

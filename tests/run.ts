@@ -16,13 +16,14 @@ import {
   resumir,
   sePuedeAbrir,
 } from '../src/lib/recorrido';
-import { calcularMetricas, metricasDeCurso } from '../src/lib/metricas';
+import { colegiosDe, esEquipoDeColegio } from '../src/lib/roles';
+import { calcularMetricas, entregasPorSemana, metricasDeCurso, recorridoPorClase, resumenDeEntregas } from '../src/lib/metricas';
 import { avisoPrincipal, cuantoFalta, tonoDePaso } from '../src/lib/avisos';
 import { alcanceDeBorrado } from '../src/lib/borrado';
 import { contarPalabras, htmlATexto, textoAHtml, tieneTexto } from '../src/lib/contenido';
 import { idDeYoutube, urlDeEmbed, urlDeYoutube } from '../src/lib/embeds';
 import { aInputLocal, todaviaNo, urgencia, yaPaso } from '../src/lib/fechas';
-import { alcanceDeCurso, etiquetaNivel, idDeCurso, inscripcionesDe, listaDeCursos, nivelEn, nombreModulo } from '../src/lib/cursos';
+import { alcanceDeCurso, etiquetaNivel, idDeCurso, inscripcionesDe, listaDeCursos, nivelEn, nivelesEn, nombreModulo } from '../src/lib/cursos';
 import { esMazo, extraerHtmlDeArtifact, prepararMazo, prepararParaMostrar, problemaDelHtml, LIMITE_HTML_BYTES } from '../src/lib/htmlClase';
 import { assignedId, entregaEsDeLaClase, submissionId, submissionIdExistente, syllabusId } from '../src/classKeys';
 
@@ -236,6 +237,97 @@ prueba('métricas por curso: cada curso cuenta sus clases, sus entregas y su niv
   assert.equal(va.entregadas, 1);
   assert.equal(va.pctATiempo, 50);
   assert.equal(va.porColegio[0].progresoPromedio, 50);
+});
+
+prueba('métricas: el avance promedio no cuenta como 0% a quien todavía no tiene clases', () => {
+  const st = calcularProgresos([alumno(ANA, COLE), alumno('b@x.com', 'Global School')], CURSO, [entrega(1, 1)], AHORA);
+  const m = calcularMetricas(st, CURSO, [entrega(1, 1)], [COLE, 'Global School'], AHORA);
+  assert.equal(m.progresoPromedio, 20, 'Ana: 1 de 5. El de Global School no tiene clases y no baja el promedio');
+  assert.equal(m.sinClases, 1);
+  assert.equal(m.porColegio[1].progresoPromedio, null, 'colegio con alumnos pero sin clases: sin promedio');
+});
+
+prueba('métricas: cuenta los alumnos atrasados', () => {
+  const curso = [clase(1, 1, { deadline: '2026-10-15T23:59' })];
+  const st = calcularProgresos([alumno(ANA, COLE), alumno('b@faro.edu.ar', COLE)], curso, [entrega(1, 1)], AHORA);
+  assert.equal(calcularMetricas(st, curso, [entrega(1, 1)], [COLE], AHORA).demorados, 1);
+});
+
+prueba('entregas para el admin: sin corregir, espera, demora de corrección y notas', () => {
+  const curso = [clase(1, 1, { deadline: '2026-10-15T23:59' }), clase(1, 2, { deadline: '2026-10-25T23:59' }), clase(1, 3)];
+  const entregas = [
+    entrega(1, 1, { submittedAt: '2026-10-10T10:00', school: COLE, grade: 'Excelente', correctedAt: '2026-10-12T10:00' }),
+    entrega(1, 2, { submittedAt: '2026-10-30T10:00', school: COLE, grade: 'Muy bueno' as never, correctedAt: '2026-10-31T10:00' }),
+    entrega(1, 3, { submittedAt: '2026-11-06T12:00', school: COLE }),
+    entrega(1, 1, { classCourse: 'vida-adulta', submittedAt: '2026-11-08T10:00' }), // otro curso: no cuenta
+  ];
+  const r = resumenDeEntregas('finanzas', [{ ...alumno(ANA, COLE), name: 'Ana' }], curso, entregas, AHORA);
+  assert.equal(r.total, 3);
+  assert.equal(r.sinCorregir, 1);
+  assert.equal(r.corregidas, 2);
+  assert.equal(r.esperaMasLarga, 3, 'la sin corregir es del 6/11 y hoy es 9/11');
+  assert.equal(r.diasDeCorreccion, 1.5, '2 días y 1 día');
+  assert.equal(r.notas.Excelente, 1);
+  assert.equal(r.notas['Muy bien'], 1, 'las notas viejas "Muy bueno" se cuentan como "Muy bien"');
+  assert.equal(r.ultimaSemana, 1);
+  assert.equal(r.sinCorregirPorColegio[COLE], 1);
+  assert.deepEqual(r.recientes.map((x) => [x.semana, x.aTiempo, x.alumno]), [[3, true, 'Ana'], [2, false, 'Ana'], [1, true, 'Ana']]);
+});
+
+prueba('entregas para el admin: sin entregas no inventa demoras', () => {
+  const r = resumenDeEntregas('finanzas', [], CURSO, [], AHORA);
+  assert.deepEqual([r.total, r.esperaMasLarga, r.diasDeCorreccion, r.recientes.length], [0, null, null, 0]);
+});
+
+prueba('entregas por semana: lunes a domingo, la actual al final, sin otros cursos', () => {
+  // AHORA es lunes 9/11/2026 12:00.
+  const entregas = [
+    entrega(1, 1, { submittedAt: '2026-11-09T09:00' }),  // esta semana
+    entrega(1, 2, { submittedAt: '2026-11-08T23:00' }),  // domingo: semana anterior
+    entrega(1, 3, { submittedAt: '2026-11-02T00:30' }),  // lunes de la semana anterior
+    entrega(1, 4, { submittedAt: '2026-09-01T10:00' }),  // fuera de las 8 semanas
+    entrega(1, 1, { submittedAt: '2026-11-09T10:00', classCourse: 'vida-adulta' }),
+  ];
+  const s = entregasPorSemana('finanzas', entregas, AHORA, 8);
+  assert.equal(s.length, 8);
+  assert.equal(s[7].inicio.getDate(), 9);
+  assert.deepEqual(s.map((x) => x.entregas), [0, 0, 0, 0, 0, 0, 2, 1]);
+});
+
+prueba('recorrido por clase: de los que la tienen abierta, cuántos la entregaron', () => {
+  const curso = [clase(1, 1), clase(1, 2), clase(1, 3, { unlockAt: '2026-12-01T08:00' }), clase(1, 1, { school: 'Otro' })];
+  const st = [alumno(ANA, COLE), alumno('b@faro.edu.ar', COLE), alumno('c@otro.com', 'Otro')];
+  const entregas = [entrega(1, 1), entrega(1, 2), entrega(1, 1, { studentEmail: 'b@faro.edu.ar' })];
+  const r = recorridoPorClase('finanzas', st, curso, entregas, AHORA);
+  assert.deepEqual(r.map((p) => [p.semana, p.alumnos, p.entregaron, p.pct]), [[1, 3, 2, 67], [2, 2, 1, 50]], 'la clase 3 todavía no abrió');
+});
+
+prueba('varios niveles: un alumno puede hacer más de un nivel del mismo curso', () => {
+  const ana = { ...alumno(ANA, COLE), inscripciones: [{ course: 'finanzas', level: 2 }, { course: 'finanzas', level: 0 }, { course: 'ia', level: 1 }] };
+  assert.deepEqual(nivelesEn(ana, 'finanzas'), [0, 2]);
+  assert.equal(nivelEn(ana, 'finanzas'), 0, 'el primero es el más bajo');
+  assert.deepEqual(nivelesEn(ana, 'vida-adulta'), []);
+  // Avance: suma las clases de los dos niveles.
+  const clases = [clase(1, 1, { deadline: '2026-10-15T23:59' }), clase(1, 1, { level: 2, deadline: '2026-10-15T23:59' }), clase(1, 1, { level: 1 })];
+  const entregas = [entrega(1, 1)];
+  const [s] = calcularProgresos([ana], clases, entregas, AHORA);
+  assert.deepEqual([s.progress, s.total, s.status], [1, 2, 'warn'], 'nivel 0 entregada, nivel 2 vencida; el nivel 1 no lo cursa');
+  // Métricas: espera una entrega por cada nivel con plazo vencido.
+  const m = metricasDeCurso('finanzas', [ana], clases, entregas, [COLE], AHORA);
+  assert.deepEqual([m.esperadas, m.entregadas, m.progresoPromedio], [2, 1, 50]);
+  // Recorrido: aparece en las clases de los dos niveles.
+  const r = recorridoPorClase('finanzas', [ana], clases, entregas, AHORA);
+  assert.deepEqual(r.map((p) => [p.nivel, p.alumnos, p.entregaron]), [[0, 1, 1], [2, 1, 0]]);
+});
+
+prueba('colegios de una cuenta: la lista si tiene varios, si no el suyo', () => {
+  assert.deepEqual(colegiosDe({ school: 'A', colegios: ['A', 'B'] }), ['A', 'B']);
+  assert.deepEqual(colegiosDe({ school: 'A' }), ['A'], 'cuentas de antes: un solo colegio');
+  assert.deepEqual(colegiosDe({ school: 'A', colegios: [] }), ['A']);
+  assert.deepEqual(colegiosDe({}), []);
+  assert.equal(esEquipoDeColegio('docente'), true);
+  assert.equal(esEquipoDeColegio('directivo'), true);
+  assert.equal(esEquipoDeColegio('alumno'), false);
 });
 
 // ── Avisos del alumno ───────────────────────────────────────────

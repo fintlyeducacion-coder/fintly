@@ -12,7 +12,7 @@
 import { ActivitySubmission, ClassItem, Student } from '../types';
 import { entregaEsDeLaClase, ordenEnNivel } from '../classKeys';
 import { todaviaNo, yaPaso } from './fechas';
-import { FINANZAS, cursoDe, nivelEn } from './cursos';
+import { FINANZAS, cursoDe, nivelesEn } from './cursos';
 
 const mismoTexto = (a?: string, b?: string) =>
   (a ?? '').trim().toLowerCase() === (b ?? '').trim().toLowerCase();
@@ -175,9 +175,8 @@ export function calcularProgresos(
   }
 
   return students.map((student) => {
-    // Nivel del alumno en este curso. Si no lo cursa, no tiene clases que contar.
-    const nivel = nivelEn(student, course);
-    const curso = nivel === undefined ? [] : clasesPorCurso.get(clave(student.school, nivel)) ?? [];
+    // Niveles del alumno en este curso (puede hacer más de uno). Si no lo cursa, no tiene clases que contar.
+    const curso = nivelesEn(student, course).flatMap((nivel) => clasesPorCurso.get(clave(student.school, nivel)) ?? []);
     const mias = entregasPorCorreo.get((student.email ?? '').trim().toLowerCase()) ?? [];
     const entregada = (cl: ClassItem) => mias.some((e) => entregaEsDeLaClase(e, cl));
 

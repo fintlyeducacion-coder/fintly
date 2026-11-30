@@ -47,7 +47,9 @@ service cloud.firestore {
     }
 
     function isStaff() {
-      return esAdmin() || (isSignedIn() && isUserRole(emailOf(request.auth), 'directivo'));
+      // Equipo de un colegio: directivos y docentes (leen y corrigen entregas).
+      return esAdmin() || (isSignedIn() && (isUserRole(emailOf(request.auth), 'directivo') ||
+                                           isUserRole(emailOf(request.auth), 'docente')));
     }
 
     /**
@@ -55,11 +57,16 @@ service cloud.firestore {
      * Deja afuera a los 'pausado', que antes podían leer todo el contenido.
      */
     function esAprobado() {
-      return existeUsuario() && datosUsuario().role in ['alumno', 'directivo', 'admin'];
+      return existeUsuario() && datosUsuario().role in ['alumno', 'directivo', 'docente', 'admin'];
     }
 
     function colegioPropio() {
       return datosUsuario().school;
+    }
+
+    /** Todos los colegios de la cuenta: los docentes y directivos pueden tener varios. */
+    function colegiosPropios() {
+      return datosUsuario().get('colegios', [datosUsuario().school]);
     }
 
     function isOwner(email) {
@@ -93,7 +100,7 @@ service cloud.firestore {
       allow update: if esAdmin() ||
                     (isOwner(email) &&
                      !request.resource.data.diff(resource.data)
-                        .affectedKeys().hasAny(['role', 'school', 'level', 'inscripciones']));
+                        .affectedKeys().hasAny(['role', 'school', 'level', 'inscripciones', 'colegios']));
 
       allow delete: if esAdmin();
     }
@@ -130,7 +137,7 @@ service cloud.firestore {
     // 'school', así que quedan reservadas al admin automáticamente.
     match /classes/{classId} {
       allow read: if esAdmin() ||
-                     (esAprobado() && resource.data.school == colegioPropio());
+                     (esAprobado() && resource.data.school in colegiosPropios());
 
       // El contenido lo crea y edita SOLO el admin. Antes era 'isStaff()', así
       // que cualquier directivo escribía y borraba clases de cualquier colegio,
