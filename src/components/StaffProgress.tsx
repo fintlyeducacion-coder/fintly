@@ -190,35 +190,9 @@ export default function StaffProgress({
   if (selectedLevel === null) {
     const schoolStudents = getStudentsOfSchool(selectedSchool);
     const schoolSubmissions = getSubmissionsOfSchool(selectedSchool);
-
-    return (
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-10">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
-          <div>
-            <div className="flex items-center gap-2 text-xs text-gray-500 mb-1">
-              {!user.school && (
-                <>
-                  <button 
-                    onClick={() => setSelectedSchool(null)} 
-                    className="hover:text-white transition-colors cursor-pointer"
-                  >
-                    Colegios
-                  </button>
-                  <span>/</span>
-                </>
-              )}
-              <span className="text-gray-300 light:text-neutral-700 font-medium">{selectedSchool}</span>
-            </div>
-            <h1 className="font-display text-2xl sm:text-[28px] font-bold text-white light:text-neutral-900 tracking-tight leading-tight">
-              {esDocente ? `Entregas de ${selectedSchool}` : `Panel de ${selectedSchool}`}
-            </h1>
-            <p className="text-[13px] text-slate-400 light:text-neutral-500 mt-1">
-              {esDocente
-                ? 'Elegí un nivel para leer lo que entregaron tus alumnos y corregirlo.'
-                : 'Cómo van tus alumnos, qué falta corregir y en qué clase se traban.'}
-            </p>
-            {/* Varios colegios: se elige cuál ver. Sólo los suyos. */}
-            {misColegios.length > 1 && (
+    // Varios colegios: se elige de cuál ver los niveles. Sólo los suyos.
+    const selectorColegio = (
+      misColegios.length > 1 && (
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <span className="text-[12px] text-slate-400 light:text-neutral-500">Colegio</span>
                 <div className="flex flex-wrap bg-white/[0.04] light:bg-neutral-100 p-1 rounded-xl border border-white/[0.06] light:border-neutral-200 gap-1" role="tablist" aria-label="Elegir colegio">
@@ -240,7 +214,42 @@ export default function StaffProgress({
                   ))}
                 </div>
               </div>
-            )}
+            )
+    );
+
+    return (
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-10">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+          <div>
+            <div className="flex items-center gap-2 text-xs text-gray-500 mb-1">
+              {!user.school && (
+                <>
+                  <button 
+                    onClick={() => setSelectedSchool(null)} 
+                    className="hover:text-white transition-colors cursor-pointer"
+                  >
+                    Colegios
+                  </button>
+                  <span>/</span>
+                </>
+              )}
+              {/* Un directivo con varios colegios supervisa todos: el título ya lo dice */}
+              {(esDocente || misColegios.length <= 1) && (
+                <span className="text-gray-300 light:text-neutral-700 font-medium">{selectedSchool}</span>
+              )}
+            </div>
+            <h1 className="font-display text-2xl sm:text-[28px] font-bold text-white light:text-neutral-900 tracking-tight leading-tight">
+              {esDocente
+                ? `Entregas de ${selectedSchool}`
+                : misColegios.length > 1 ? 'Panel de tus colegios' : `Panel de ${selectedSchool}`}
+            </h1>
+            <p className="text-[13px] text-slate-400 light:text-neutral-500 mt-1">
+              {esDocente
+                ? 'Elegí un nivel para leer lo que entregaron tus alumnos y corregirlo.'
+                : 'Cómo van tus alumnos, qué falta corregir y en qué clase se traban.'}
+            </p>
+            {/* Docente con varios colegios: el selector va acá (no tiene métricas) */}
+            {esDocente && selectorColegio}
           </div>
 
           {/* Selector de curso: sólo si hay más de uno */}
@@ -284,8 +293,8 @@ export default function StaffProgress({
             students={alumnosGuardados}
             classes={todasLasClases}
             submissions={todasLasEntregas}
-            colegios={[selectedSchool]}
-            colegio={selectedSchool}
+            colegios={misColegios}
+            modo="directivo"
           />
         </div>
         )}
@@ -293,10 +302,13 @@ export default function StaffProgress({
         {/* Al docente ya se lo dice el subtítulo de arriba */}
         {!esDocente && (
           <div className="mb-4">
-            <h2 className="font-display text-[17px] font-bold text-white light:text-neutral-900">Niveles</h2>
+            <h2 className="font-display text-[17px] font-bold text-white light:text-neutral-900">
+              Niveles{misColegios.length > 1 ? ` de ${selectedSchool}` : ''}
+            </h2>
             <p className="text-[12px] text-slate-400 light:text-neutral-500 mt-0.5">
               Entrá a un nivel para ver a cada alumno, leer sus respuestas y corregirlas.
             </p>
+            {selectorColegio}
           </div>
         )}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -396,7 +408,7 @@ export default function StaffProgress({
               onClick={() => setSelectedLevel(null)} 
               className="hover:text-white transition-colors cursor-pointer"
             >
-              Niveles ({selectedSchool.split(' ')[0]})
+              Niveles
             </button>
             <span>/</span>
             <span className="text-gray-300 light:text-neutral-700 font-medium">Nivel {selectedLevel}</span>
@@ -485,7 +497,7 @@ export default function StaffProgress({
                               : 'bg-yellow-950/20 border-yellow-500/20 text-yellow-400 light:bg-yellow-50 light:border-yellow-200 light:text-yellow-700'
                           }`}
                         >
-                          {isOk ? 'Al día' : 'Demorado'}
+                          {isOk ? 'Al día' : 'Atrasado'}
                         </span>
                       </div>
                     </div>
@@ -581,7 +593,7 @@ export default function StaffProgress({
                         className="liquid-glass-btn inline-flex items-center gap-1.5 px-4.5 py-2.5 text-[11.5px]"
                       >
                         <Award className="w-3.5 h-3.5" />
-                        <span>Calificar y Dar Feedback</span>
+                        <span>Corregir</span>
                       </button>
                     </div>
                   </motion.div>

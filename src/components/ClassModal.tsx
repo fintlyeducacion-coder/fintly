@@ -415,11 +415,11 @@ ${error?.message || 'Error desconocido'}`);
           <p className="text-gray-450 light:text-neutral-600 text-sm max-w-sm mb-6 leading-relaxed">
             {confirmationData.isScheduled ? (
               <span>
-                La clase <strong>"{title}"</strong> ha sido guardada en el Syllabus y programada correctamente. Se habilitará de forma automática para los alumnos.
+                La clase <strong>"{title}"</strong> quedó guardada en la Biblioteca y programada. Se va a abrir sola para los alumnos en la fecha que elegiste.
               </span>
             ) : (
               <span>
-                La clase <strong>"{title}"</strong> ha sido guardada en el Syllabus y publicada directamente. Ya está disponible para los alumnos.
+                La clase <strong>"{title}"</strong> quedó guardada en la Biblioteca y publicada. Los alumnos ya la pueden ver.
               </span>
             )}
           </p>
@@ -517,7 +517,7 @@ ${error?.message || 'Error desconocido'}`);
             <div className="bg-violet-950/15 border border-violet-500/20 rounded-2xl p-4 flex gap-3 text-xs leading-relaxed text-violet-300 light:bg-violet-50/50 light:text-violet-750 light:border-violet-100">
               <BookOpen className="w-4 h-4 shrink-0 text-violet-400 light:text-violet-600 mt-0.5" />
               <div>
-                Al subir la clase, esta se guardará como plantilla en el <strong>Syllabus Académico</strong> y se asignará automáticamente a los colegios que marques abajo con las fechas que configures.
+                La clase se guarda como plantilla en la <strong>Biblioteca de clases</strong> y se publica en los colegios que marques abajo, con las fechas que elijas.
               </div>
             </div>
 
@@ -646,7 +646,7 @@ ${error?.message || 'Error desconocido'}`);
                 {initialClass ? 'Editar clase' : 'Nueva clase'}
               </h3>
               <span className="text-[10px] text-gray-500 font-mono">
-                {initialClass ? `Semana ${initialClass.week} · Nivel ${initialClass.level}` : 'Campus Fintly · Syllabus'}
+                {initialClass ? `Nivel ${initialClass.level} · Módulo ${initialClass.module ?? 1} · Clase ${initialClass.week}` : 'Biblioteca de clases'}
               </span>
             </div>
           </div>
@@ -716,7 +716,7 @@ ${error?.message || 'Error desconocido'}`);
 
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-gray-400 light:text-neutral-500 uppercase tracking-wider block">
-                Semana número #
+                Número de clase
               </label>
               <input
                 type="number"
@@ -968,7 +968,7 @@ ${error?.message || 'Error desconocido'}`);
               {/* Class Header */}
               <div className="mb-8 border-b border-white/5 light:border-neutral-200 pb-5">
                 <span className="text-[9px] font-bold uppercase tracking-widest text-violet-400 light:text-violet-600 font-mono">
-                  Semana {week || 1} · Nivel {level}
+                  Nivel {level} · Módulo {initialClass?.module ?? 1} · Clase {week || 1}
                 </span>
                 <h1 className="font-sans text-xl sm:text-2xl font-semibold tracking-tight text-white light:text-neutral-950 mt-1">
                   {title || 'Nueva clase sin título'}
@@ -1143,10 +1143,10 @@ ${error?.message || 'Error desconocido'}`);
                     <div className="space-y-4">
                       <div className="space-y-2">
                         <label className="text-xs text-gray-400 light:text-neutral-500 font-bold uppercase tracking-wider block">
-                          Tu respuesta o conclusión (Simulador de entrega)
+                          Tu respuesta (vista previa: no se entrega)
                         </label>
                         <textarea
-                          placeholder="Escribe tu respuesta aquí para probar el textarea..."
+                          placeholder="Escribí tu respuesta…"
                           className="w-full min-h-[140px] bg-black/20 border border-white/10 light:bg-white light:border-neutral-300 rounded-2xl p-4 text-white light:text-neutral-800 placeholder-gray-500 light:placeholder-neutral-400 font-sans text-sm focus:outline-none focus:border-violet-500 focus:ring-1 focus:ring-violet-500 transition-colors"
                         />
                       </div>
@@ -1156,7 +1156,7 @@ ${error?.message || 'Error desconocido'}`);
                           type="button"
                           className="liquid-glass-btn py-3 px-6 text-sm font-bold opacity-60 cursor-not-allowed select-none"
                         >
-                          Entregar actividad (Simulado)
+                          Entregar actividad (vista previa)
                         </button>
                       </div>
                     </div>

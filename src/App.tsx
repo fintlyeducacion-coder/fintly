@@ -1089,8 +1089,17 @@ export default function App() {
     const usersSnap = await getDocs(collection(db, 'users'));
     for (const d of usersSnap.docs) {
       const u = d.data() as User;
-      if (u.school !== nombreViejo) continue;
-      await setDoc(doc(db, 'users', d.id), { school: nombreNuevo }, { merge: true });
+      // Docentes y directivos pueden tener el colegio en su lista de varios.
+      const enLista = u.colegios?.includes(nombreViejo) ?? false;
+      if (u.school !== nombreViejo && !enLista) continue;
+      await setDoc(
+        doc(db, 'users', d.id),
+        {
+          ...(u.school === nombreViejo ? { school: nombreNuevo } : {}),
+          ...(enLista ? { colegios: Array.from(new Set(u.colegios!.map((c) => (c === nombreViejo ? nombreNuevo : c)))) } : {}),
+        },
+        { merge: true }
+      );
       resumen.usuarios++;
     }
 
@@ -1457,13 +1466,13 @@ export default function App() {
                         Cuenta en revisión
                       </h2>
                       <p className="text-gray-400 light:text-neutral-500 text-sm leading-relaxed">
-                        Tu cuenta está registrada pero aún no fue habilitada por el equipo directivo.
+                        Tu cuenta está registrada, pero todavía no fue habilitada.
                       </p>
                     </div>
 
                     <div className="p-4 bg-amber-500/6 light:bg-amber-50 rounded-xl border border-amber-500/12 light:border-amber-200/60 text-xs text-amber-300 light:text-amber-800 leading-relaxed text-left flex items-start gap-2.5">
                       <span className="mt-0.5 text-amber-400">💬</span>
-                      <span>Comunicate con tu equipo docente o directivo para que activen tu acceso y te asignen un nivel.</span>
+                      <span>Avisale a tu docente o al equipo de Fintly: cuando habiliten tu cuenta y te asignen tu colegio, vas a poder entrar.</span>
                     </div>
 
                     <div className="py-2.5 px-3 bg-white/3 light:bg-neutral-50 rounded-lg border border-white/5 light:border-neutral-200">

@@ -173,10 +173,10 @@ export default function NotificationBell({ user, classes, onOpenClass }: Props) 
                         Nueva clase
                       </span>
                       <span className="block text-[13px] font-medium text-white light:text-slate-800 leading-snug truncate group-hover:text-violet-300 light:group-hover:text-violet-700 transition-colors">
-                        {cl.title || `Semana ${cl.week}`}
+                        {cl.title || `Clase ${cl.week}`}
                       </span>
                       <span className="block text-[10px] text-slate-500 font-mono mt-0.5">
-                        Semana {cl.week}
+                        Módulo {cl.module ?? 1} · Clase {cl.week}
                         {cl.unlockAt && ` · ${fmt(cl.unlockAt)}`}
                       </span>
                     </span>

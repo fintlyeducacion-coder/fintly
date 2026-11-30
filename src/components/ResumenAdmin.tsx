@@ -10,7 +10,7 @@
  * Las respuestas de los alumnos no se muestran: las lee y corrige el docente.
  * Acá sólo se ve si llegan, cuándo y si ya se corrigieron.
  */
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   UserCheck, ClipboardCheck, AlertTriangle, CheckCircle2, Users, TrendingUp,
   Clock, Inbox, School, ChevronRight,
@@ -37,10 +37,11 @@ interface Props {
   pendientes?: number;
   onVerCuentas?: () => void;
   /**
-   * Modo colegio (panel del directivo): todo se filtra a este colegio, no se
-   * muestran las cuentas y en lugar de "Por colegio" va "Por alumno".
+   * Quién mira. 'admin': métricas generales de todos los colegios, con filtro.
+   * 'directivo': sólo sus colegios (los de `colegios`), sin cuentas, y los textos
+   * le indican que corrige entrando a cada nivel.
    */
-  colegio?: string;
+  modo?: 'admin' | 'directivo';
 }
 
 // Barras de notas: las notas son una escala ordenada, así que van en un solo
@@ -222,21 +223,36 @@ const minus = (x?: string) => (x ?? '').trim().toLowerCase();
 
 export default function ResumenAdmin({
   cursos, curso, onCurso, students: todosLosAlumnos, classes: todasLasClases, submissions: todasLasEntregas,
-  colegios: listaDeColegios, pendientes = 0, onVerCuentas, colegio,
+  colegios: listaDeColegios, pendientes = 0, onVerCuentas, modo = 'admin',
 }: Props) {
-  // En modo colegio, sólo los datos de ese colegio.
+  const esDirectivo = modo === 'directivo';
+  // Filtro por colegio: null = todos los que puede ver. Con uno solo, queda fijo en ese.
+  const [filtro, setFiltro] = useState<string | null>(listaDeColegios.length === 1 ? listaDeColegios[0] : null);
+  const claveColegios = listaDeColegios.join('|');
+  useEffect(() => {
+    setFiltro((f) => (listaDeColegios.length === 1 ? listaDeColegios[0] : f && listaDeColegios.includes(f) ? f : null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claveColegios]);
+  /** El colegio que se está mirando, si es uno solo. */
+  const colegio = filtro ?? undefined;
+  const lugar = colegio ?? (esDirectivo ? 'tus colegios' : 'todos los colegios');
+
+  // Los datos del alcance elegido. El admin sin filtro ve todo el campus tal cual.
   const { students, classes, submissions, colegios } = useMemo(() => {
-    if (!colegio) return { students: todosLosAlumnos, classes: todasLasClases, submissions: todasLasEntregas, colegios: listaDeColegios };
-    const c = minus(colegio);
-    const st = todosLosAlumnos.filter((s) => minus(s.school) === c);
+    const alcance = colegio ? [colegio] : listaDeColegios;
+    if (!esDirectivo && !colegio) {
+      return { students: todosLosAlumnos, classes: todasLasClases, submissions: todasLasEntregas, colegios: alcance };
+    }
+    const enAlcance = new Set(alcance.map(minus));
+    const st = todosLosAlumnos.filter((s) => enAlcance.has(minus(s.school)));
     const correos = new Set(st.map((s) => minus(s.email)));
     return {
       students: st,
-      classes: todasLasClases.filter((cl) => minus(cl.school) === c),
-      submissions: todasLasEntregas.filter((e) => minus(e.school) === c || correos.has(minus(e.studentEmail))),
-      colegios: [colegio],
+      classes: todasLasClases.filter((cl) => enAlcance.has(minus(cl.school))),
+      submissions: todasLasEntregas.filter((e) => enAlcance.has(minus(e.school)) || correos.has(minus(e.studentEmail))),
+      colegios: alcance,
     };
-  }, [colegio, todosLosAlumnos, todasLasClases, todasLasEntregas, listaDeColegios]);
+  }, [colegio, esDirectivo, todosLosAlumnos, todasLasClases, todasLasEntregas, listaDeColegios]);
   const ahora = useMemo(() => new Date(), [students, classes, submissions]);
   const m = useMemo(
     () => metricasDeCurso(curso, students, classes, submissions, colegios, ahora),
@@ -297,7 +313,33 @@ export default function ResumenAdmin({
   return (
     <div className="space-y-10">
       {/* Curso que se mide */}
-      {cursos.length > 1 && !colegio && (
+      {/* Filtro por colegio: sólo si puede ver más de uno */}
+      {listaDeColegios.length > 1 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-[13px] text-slate-400 light:text-slate-600">Colegio</span>
+          <div className="flex flex-wrap bg-white/[0.04] light:bg-slate-100 p-1 rounded-2xl border border-white/[0.06] light:border-slate-200 gap-1 max-w-full" role="tablist" aria-label="Filtrar por colegio">
+            {[null, ...listaDeColegios].map((c) => {
+              const activo = filtro === c;
+              return (
+                <button
+                  key={c ?? '__todos__'}
+                  type="button"
+                  role="tab"
+                  aria-selected={activo}
+                  onClick={() => setFiltro(c)}
+                  className={`px-3.5 py-2 text-[12px] font-bold rounded-xl whitespace-nowrap cursor-pointer transition-all ${
+                    activo ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-md' : 'text-slate-400 light:text-slate-600 hover:text-white light:hover:text-slate-900'
+                  }`}
+                >
+                  {c ?? (esDirectivo ? 'Todos mis colegios' : 'Todos')}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {cursos.length > 1 && !esDirectivo && (
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-[13px] text-slate-400 light:text-slate-600">Curso</span>
           <div className="flex bg-white/[0.04] light:bg-slate-100 p-1 rounded-2xl border border-white/[0.06] light:border-slate-200 gap-1 max-w-full overflow-x-auto no-scrollbar">
@@ -321,7 +363,7 @@ export default function ResumenAdmin({
       <section className="space-y-4">
         <div>
           <h2 className={SECCION}>Para atender</h2>
-          <p className={BAJADA}>{colegio ? `Lo que está esperando en ${colegio}, en ${nombreCurso}.` : `Lo que está esperando a alguien. Las cuentas son de todo el campus; lo demás, de ${nombreCurso}.`}</p>
+          <p className={BAJADA}>{esDirectivo ? `Lo que está esperando en ${lugar}, en ${nombreCurso}.` : `Lo que está esperando a alguien. Las cuentas son de todo el campus; lo demás, de ${nombreCurso} en ${lugar}.`}</p>
         </div>
         {hayPendientes ? (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -337,7 +379,7 @@ export default function ResumenAdmin({
               <Atender
                 Icon={ClipboardCheck} tono="rojo" numero={r.sinCorregir}
                 titulo={r.sinCorregir === 1 ? 'entrega sin corregir' : 'entregas sin corregir'}
-                detalle={`${r.esperaMasLarga === 0 ? 'La más vieja llegó hoy' : `La más vieja espera hace ${plural(r.esperaMasLarga ?? 0, 'día', 'días')}`}. ${colegio ? 'Se corrigen entrando a su nivel, más abajo.' : 'Las corrige el docente de cada colegio.'}`}
+                detalle={`${r.esperaMasLarga === 0 ? 'La más vieja llegó hoy' : `La más vieja espera hace ${plural(r.esperaMasLarga ?? 0, 'día', 'días')}`}. ${esDirectivo ? 'Se corrigen entrando a su nivel, más abajo.' : 'Las corrige el docente de cada colegio.'}`}
               />
             )}
             {m.demorados > 0 && (
@@ -354,7 +396,7 @@ export default function ResumenAdmin({
               <CheckCircle2 className="w-5 h-5" />
             </span>
             <p className="text-[13px] text-emerald-100 light:text-emerald-800">
-              {colegio ? 'Nada pendiente: no hay entregas sin corregir ni alumnos atrasados.' : 'Nada pendiente: no hay cuentas por aprobar, entregas sin corregir ni alumnos atrasados.'}
+              {esDirectivo ? 'Nada pendiente: no hay entregas sin corregir ni alumnos atrasados.' : 'Nada pendiente: no hay cuentas por aprobar, entregas sin corregir ni alumnos atrasados.'}
             </p>
           </div>
         )}
@@ -364,7 +406,7 @@ export default function ResumenAdmin({
       <section className="space-y-4">
         <div>
           <h2 className={SECCION}>Cómo va {nombreCurso}</h2>
-          <p className={BAJADA}>{colegio ? `Números de ${colegio} en este curso.` : 'Números de este curso, en todos los colegios.'}</p>
+          <p className={BAJADA}>{`Números de este curso en ${lugar}.`}</p>
         </div>
         {/* Líneas finas entre celdas: el fondo del contenedor asoma por el gap de 1px */}
         <div className="rounded-2xl overflow-hidden border border-white/[0.07] light:border-slate-200 grid grid-cols-1 min-[520px]:grid-cols-2 lg:grid-cols-4 gap-px bg-white/[0.07] light:bg-slate-200">
@@ -472,7 +514,7 @@ export default function ResumenAdmin({
       <section className="space-y-4">
         <div>
           <h2 className={SECCION}>Entregas de los alumnos</h2>
-          <p className={BAJADA}>{colegio ? 'Si llegan, cuándo y si ya se corrigieron. Para leer y corregir una respuesta, entrá a su nivel más abajo.' : 'Las respuestas las lee y corrige el docente de cada colegio. Acá ves si llegan, cuándo y si ya se corrigieron.'}</p>
+          <p className={BAJADA}>{esDirectivo ? 'Si llegan, cuándo y si ya se corrigieron. Para leer y corregir una respuesta, entrá a su nivel más abajo.' : 'Las respuestas las lee y corrige el docente de cada colegio. Acá ves si llegan, cuándo y si ya se corrigieron.'}</p>
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
           <div className={`${PANEL} lg:col-span-3 p-2`}>
@@ -538,7 +580,7 @@ export default function ResumenAdmin({
         <section className="space-y-4">
           <div>
             <h2 className={SECCION}>Por alumno</h2>
-            <p className={BAJADA}>Primero los atrasados, después los de menos avance. Para ver sus respuestas, entrá a su nivel más abajo.</p>
+            <p className={BAJADA}>{esDirectivo ? 'Primero los atrasados, después los de menos avance. Para ver sus respuestas, entrá a su nivel más abajo.' : `Alumnos de ${colegio}: primero los atrasados, después los de menos avance.`}</p>
           </div>
           {porAlumno.length === 0 ? (
             <p className={`${PANEL} p-5 text-[12px] text-slate-400 light:text-slate-600`}>Todavía no hay alumnos de {colegio} en este curso.</p>
@@ -589,7 +631,7 @@ export default function ResumenAdmin({
         <section className="space-y-4">
           <div>
             <h2 className={SECCION}>Por colegio</h2>
-            <p className={BAJADA}>Avance de los alumnos de {nombreCurso} en cada colegio.</p>
+            <p className={BAJADA}>Avance de los alumnos de {nombreCurso} en cada colegio. Tocá un colegio arriba para ver a sus alumnos.</p>
           </div>
           {conAlumnos.length === 0 ? (
             <p className={`${PANEL} p-5 text-[12px] text-slate-400 light:text-slate-600`}>Ningún colegio tiene alumnos en este curso todavía.</p>

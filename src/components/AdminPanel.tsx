@@ -113,7 +113,7 @@ export default function AdminPanel({
     new Set([
       ...classes.filter(cl => !cl.isSyllabus).map(cl => cl.school),
       ...students.map(st => st.school),
-      ...allUsers.filter(u => u.role !== 'admin').map(u => u.school),
+      ...allUsers.filter(u => u.role !== 'admin').flatMap(u => [u.school, ...(u.colegios ?? [])]),
     ].filter((x): x is string => typeof x === 'string' && x.trim() !== ''))
   ).sort();
 
