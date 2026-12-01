@@ -18,7 +18,8 @@ import Login from './components/Login';
 import Navbar from './components/Navbar';
 import StudentDashboard from './components/StudentDashboard';
 import ClassView from './components/ClassView';
-import StaffProgress from './components/StaffProgress';
+import PanelDirectivo from './components/PanelDirectivo';
+import PanelDocente from './components/PanelDocente';
 import AdminPanel from './components/AdminPanel';
 
 // Integración de Firebase
@@ -485,7 +486,11 @@ export default function App() {
           perfil.role !== anterior.role ||
           perfil.school !== anterior.school ||
           perfil.level !== anterior.level ||
-          perfil.name !== anterior.name;
+          perfil.name !== anterior.name ||
+          // Colegios de docentes/directivos y cursos de alumnos: si el admin los
+          // cambia, el panel se actualiza sin recargar.
+          JSON.stringify(perfil.colegios ?? []) !== JSON.stringify(anterior.colegios ?? []) ||
+          JSON.stringify(perfil.inscripciones ?? []) !== JSON.stringify(anterior.inscripciones ?? []);
 
         if (!cambio) return;
 
@@ -512,7 +517,7 @@ export default function App() {
   // Antes esto corría también para los directivos, que se descargaban nombre,
   // correo, rol, nivel y colegio de TODOS los usuarios de TODOS los colegios.
   // Y ni siquiera lo usaban: las aprobaciones viven en el panel de admin, y
-  // StaffProgress no recibe allUsers. Era exposición pura sin beneficio.
+  // los paneles de colegio no reciben allUsers. Era exposición pura sin beneficio.
   useEffect(() => {
     if (!currentUser || !authInitialized || currentUser.role !== 'admin') {
       setAllUsers([]);
@@ -1434,8 +1439,12 @@ export default function App() {
                   curso={cursos.find((c) => c.id === cursoDe(activeClassItem))}
                   classItem={activeClassItem}
                   submissions={submissions}
-                  onBack={() => setCurrentView('dashboard')}
+                  // Docentes y directivos llegan acá desde la campanita: vuelven a su
+                  // panel y ven la clase sin poder entregar (no son alumnos).
+                  onBack={currentUser.role === 'alumno' ? () => setCurrentView('dashboard') : handleNavigateHome}
                   onSubmitActivity={handleSubmitActivity}
+                  vistaPrevia={currentUser.role !== 'alumno'}
+                  textoVolver={currentUser.role === 'alumno' ? undefined : 'Volver a mi panel'}
                 />
               </motion.div>
             )}
@@ -1499,15 +1508,25 @@ export default function App() {
                 exit={{ opacity: 0, y: -15 }}
                 transition={{ duration: 0.4 }}
               >
-                <StaffProgress
-                  students={studentsByState}
-                  cursos={cursos}
-                  submissions={submissions}
-                  classes={classes}
-                  role={currentUser.role as 'directivo' | 'docente'}
-                  user={currentUser}
-                  onSaveSubmission={handleSaveSubmission}
-                />
+                {/* Docente: seguimiento y corrección. Directivo: métricas generales, sin corregir. */}
+                {currentUser.role === 'docente' ? (
+                  <PanelDocente
+                    students={studentsByState}
+                    cursos={cursos}
+                    submissions={submissions}
+                    classes={classes}
+                    user={currentUser}
+                    onSaveSubmission={handleSaveSubmission}
+                  />
+                ) : (
+                  <PanelDirectivo
+                    students={studentsByState}
+                    cursos={cursos}
+                    submissions={submissions}
+                    classes={classes}
+                    user={currentUser}
+                  />
+                )}
               </motion.div>
             )}
 

@@ -163,6 +163,8 @@ export const NOTAS: GradeType[] = ['Excelente', 'Muy bien', 'Bien', 'Puede mejor
 
 export interface EntregaReciente {
   alumno: string;
+  /** Curso de la entrega. */
+  curso: string;
   colegio: string;
   clase: string;
   modulo: number;
@@ -194,15 +196,16 @@ export interface ResumenEntregas {
 const DIA_MS = 24 * 60 * 60 * 1000;
 
 export function resumenDeEntregas(
-  course: string,
+  /** null = todos los cursos juntos. */
+  course: string | null,
   students: Student[],
   classes: ClassItem[],
   entregas: ActivitySubmission[],
   ahora: Date = new Date(),
   cuantasRecientes = 6
 ): ResumenEntregas {
-  const suyas = entregas.filter((e) => cursoDeEntrega(e) === course);
-  const clases = classes.filter((cl) => cursoDe(cl) === course);
+  const suyas = course === null ? entregas : entregas.filter((e) => cursoDeEntrega(e) === course);
+  const clases = course === null ? classes : classes.filter((cl) => cursoDe(cl) === course);
   const porCorreo = new Map(students.map((s) => [minus(s.email), s]));
 
   const datosDe = (e: ActivitySubmission) => {
@@ -246,6 +249,7 @@ export function resumenDeEntregas(
       const { alumno, colegio, cl } = datosDe(e);
       return {
         alumno: alumno?.name || e.studentEmail,
+        curso: cursoDeEntrega(e),
         colegio,
         clase: cl?.title || `Clase ${e.classWeek}`,
         modulo: e.classModule ?? 1,
@@ -279,7 +283,8 @@ export interface Semana {
 
 /** Entregas por semana (lunes a domingo), de la más vieja a la actual. */
 export function entregasPorSemana(
-  course: string,
+  /** null = todos los cursos juntos. */
+  course: string | null,
   entregas: ActivitySubmission[],
   ahora: Date = new Date(),
   semanas = 8
@@ -294,7 +299,7 @@ export function entregasPorSemana(
   }
   const primera = lista[0].inicio.getTime();
   for (const e of entregas) {
-    if (cursoDeEntrega(e) !== course) continue;
+    if (course !== null && cursoDeEntrega(e) !== course) continue;
     const t = new Date(e.submittedAt).getTime();
     if (!Number.isFinite(t) || t < primera || t > ahora.getTime()) continue;
     // La última semana cuyo lunes ya pasó.
@@ -351,4 +356,162 @@ export function recorridoPorClase(
     .filter((p) => p.alumnos > 0)
     .map((p) => ({ ...p, pct: Math.round((p.entregaron / p.alumnos) * 100) }))
     .sort((a, b) => a.nivel - b.nivel || a.modulo - b.modulo || a.semana - b.semana);
+}
+
+// ─── Nota promedio y avance por nivel (panel del directivo) ───────────────
+//
+// El directivo no corrige ni mira clase por clase: quiere saber cómo avanzan
+// los alumnos en general y qué tan bien les va. Las notas son cualitativas,
+// así que para promediarlas se pasan a una escala de 1 a 4.
+
+export const VALOR_NOTA: Record<GradeType, number> = {
+  'Puede mejorar': 1,
+  Bien: 2,
+  'Muy bien': 3,
+  Excelente: 4,
+};
+
+export interface NotaPromedio {
+  /** De 1 a 4, con un decimal. null si no hay ninguna corrección. */
+  valor: number | null;
+  /** La nota más cercana al promedio, para decirlo con palabras. */
+  etiqueta: GradeType | null;
+  /** Cuántas correcciones se promediaron. */
+  correcciones: number;
+}
+
+export function notaPromedio(entregas: ActivitySubmission[]): NotaPromedio {
+  const valores = entregas
+    .map((e) => normalizarNota(e.grade))
+    .filter((n): n is GradeType => n !== null)
+    .map((n) => VALOR_NOTA[n]);
+  if (valores.length === 0) return { valor: null, etiqueta: null, correcciones: 0 };
+  const valor = Math.round((valores.reduce((a, b) => a + b, 0) / valores.length) * 10) / 10;
+  const cercana = Math.min(4, Math.max(1, Math.round(valor)));
+  const etiqueta = (Object.keys(VALOR_NOTA) as GradeType[]).find((n) => VALOR_NOTA[n] === cercana)!;
+  return { valor, etiqueta, correcciones: valores.length };
+}
+
+export interface FilaNivel {
+  nivel: number;
+  alumnos: number;
+  /** null si todavía no hay clases publicadas para ese nivel. */
+  avance: number | null;
+  nota: NotaPromedio;
+  alDia: number;
+  atrasados: number;
+  /** Entregas a tiempo sobre las que ya tenían que estar. null si no cerró ninguna clase. */
+  pctATiempo: number | null;
+}
+
+/**
+ * Avance, nota y cumplimiento de cada nivel de un curso. Un alumno que hace dos
+ * niveles cuenta en cada uno, sólo con lo de ese nivel.
+ */
+export function metricasPorNivel(
+  course: string,
+  students: Student[],
+  classes: ClassItem[],
+  entregas: ActivitySubmission[],
+  ahora: Date = new Date()
+): FilaNivel[] {
+  const niveles = [...new Set(students.flatMap((s) => nivelesEn(s, course)))].sort((a, b) => a - b);
+  return niveles.map((nivel) => {
+    const enNivel = students
+      .filter((s) => nivelesEn(s, course).includes(nivel))
+      .map((s) => ({ ...s, inscripciones: [{ course, level: nivel }] }));
+    const suyas = entregas.filter((e) => cursoDeEntrega(e) === course && e.classLevel === nivel);
+    const m = metricasDeCurso(course, enNivel, classes, suyas, [], ahora);
+    const correos = new Set(enNivel.map((s) => minus(s.email)));
+    return {
+      nivel,
+      alumnos: m.alumnos,
+      avance: m.progresoPromedio,
+      nota: notaPromedio(suyas.filter((e) => correos.has(minus(e.studentEmail)))),
+      alDia: m.alumnos - m.demorados,
+      atrasados: m.demorados,
+      pctATiempo: m.pctATiempo,
+    };
+  });
+}
+
+// ─── Todos los cursos juntos (admin y directivo) ──────────────────────────
+//
+// El campus tiene varios cursos (Finanzas, IA, Vida Adulta...). La vista
+// general los suma; cada curso se puede desplegar aparte.
+
+export interface ResumenDeUnCurso {
+  curso: string;
+  metricas: Metricas;
+  nota: NotaPromedio;
+  entregas: number;
+  sinCorregir: number;
+}
+
+export interface MetricasGenerales {
+  /** Alumnos distintos que hacen al menos un curso. */
+  alumnos: number;
+  /** Promedio del avance de cada alumno en cada curso que ya tiene clases. null si ninguno. */
+  avance: number | null;
+  nota: NotaPromedio;
+  esperadas: number;
+  entregadas: number;
+  aTiempo: number;
+  pctATiempo: number | null;
+  /** Alumnos distintos que deben alguna clase vencida, en cualquier curso. */
+  atrasados: number;
+  /** Cada curso con alumnos o entregas, en el orden de la lista de cursos. */
+  porCurso: ResumenDeUnCurso[];
+}
+
+export function metricasGenerales(
+  cursos: string[],
+  students: Student[],
+  classes: ClassItem[],
+  entregas: ActivitySubmission[],
+  colegios: string[],
+  ahora: Date = new Date()
+): MetricasGenerales {
+  const porcentajes: number[] = [];
+  const conCurso = new Set<string>();
+  const atrasados = new Set<string>();
+  let esperadas = 0;
+  let entregadas = 0;
+  let aTiempo = 0;
+  const porCurso: ResumenDeUnCurso[] = [];
+
+  for (const course of cursos) {
+    const suyas = entregas.filter((e) => cursoDeEntrega(e) === course);
+    const m = metricasDeCurso(course, students, classes, suyas, colegios, ahora);
+    const progresos = calcularProgresos(students, classes, suyas, ahora, course).filter((s) => nivelesEn(s, course).length > 0);
+    for (const s of progresos) {
+      conCurso.add(minus(s.email) || s.name);
+      if (s.total > 0) porcentajes.push(porcentajeDe(s));
+      if (s.status === 'warn') atrasados.add(minus(s.email) || s.name);
+    }
+    esperadas += m.esperadas;
+    entregadas += m.entregadas;
+    aTiempo += m.aTiempo;
+    if (m.alumnos > 0 || suyas.length > 0) {
+      porCurso.push({
+        curso: course,
+        metricas: m,
+        nota: notaPromedio(suyas),
+        entregas: suyas.length,
+        sinCorregir: suyas.filter((e) => !normalizarNota(e.grade)).length,
+      });
+    }
+  }
+
+  return {
+    alumnos: conCurso.size,
+    avance: porcentajes.length === 0 ? null : Math.round(porcentajes.reduce((a, b) => a + b, 0) / porcentajes.length),
+    nota: notaPromedio(entregas.filter((e) => cursos.includes(cursoDeEntrega(e)))),
+    esperadas,
+    entregadas,
+    aTiempo,
+    pctATiempo: esperadas === 0 ? null : Math.round((aTiempo / esperadas) * 100),
+    atrasados: atrasados.size,
+    porCurso,
+  };
 }

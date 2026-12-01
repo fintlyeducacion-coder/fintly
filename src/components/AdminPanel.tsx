@@ -284,12 +284,9 @@ export default function AdminPanel({
   const [processingUser, setProcessingUser] = useState<string | null>(null);
   const [userSearchQuery, setUserSearchQuery] = useState('');
 
-  // ─── CÁLCULOS DE MÉTRICAS DE NEGOCIO Y EFECTIVIDAD ─────────────────────────
-  // Cada curso se mide por separado: sus clases, sus entregas y los alumnos
-  // inscriptos en él, cada uno con su nivel en ese curso. Antes se mezclaban
-  // las clases de todos los cursos con el nivel de Finanzas del alumno.
-  // Los números se calculan en ResumenAdmin (lib/metricas.ts).
-  const [cursoMetricas, setCursoMetricas] = useState<string>(FINANZAS);
+  // ─── MÉTRICAS ──────────────────────────────────────────────────────────────
+  // Las calcula ResumenAdmin (lib/metricas.ts): todos los cursos juntos y cada
+  // uno por separado, cada alumno con su nivel en cada curso.
 
   // Usuarios pendientes de aprobación (role === 'pausado'). Es de todo el campus, no de un curso.
   const pendingUsers = allUsers.filter(u => u.role === 'pausado');
@@ -550,8 +547,6 @@ export default function AdminPanel({
           >
             <ResumenAdmin
               cursos={cursos}
-              curso={cursoMetricas}
-              onCurso={setCursoMetricas}
               students={students}
               classes={classes}
               submissions={submissions}

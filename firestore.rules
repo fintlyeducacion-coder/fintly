@@ -46,8 +46,13 @@ service cloud.firestore {
       return esPropietario() || (isSignedIn() && isUserRole(emailOf(request.auth), 'admin'));
     }
 
+    /** Docente: el único rol de colegio que corrige entregas. */
+    function esDocente() {
+      return isSignedIn() && isUserRole(emailOf(request.auth), 'docente');
+    }
+
     function isStaff() {
-      // Equipo de un colegio: directivos y docentes (leen y corrigen entregas).
+      // Equipo de un colegio: directivos y docentes (leen entregas; corrige sólo el docente).
       return esAdmin() || (isSignedIn() && (isUserRole(emailOf(request.auth), 'directivo') ||
                                            isUserRole(emailOf(request.auth), 'docente')));
     }
@@ -186,7 +191,9 @@ service cloud.firestore {
       // PENDIENTE, igual que en students: depende del relleno de 'school'.
       allow list: if isStaff() || (isSignedIn() && resource.data.studentEmail.lower() == emailOf(request.auth));
 
-      allow create: if isStaff() ||
+      // El directivo mira métricas: no crea ni corrige entregas. Corrige el
+      // docente; el admin escribe por mantenimiento (relleno de 'school').
+      allow create: if esAdmin() || esDocente() ||
                     (isSignedIn() &&
                      request.resource.data.studentEmail.lower() == emailOf(request.auth) &&
                      !request.resource.data.keys().hasAny(['grade', 'feedback', 'correctedBy', 'correctedAt']) &&
@@ -199,7 +206,7 @@ service cloud.firestore {
                       request.resource.data.school == colegioPropio()) &&
                      request.resource.data.responseText.size() <= 20000);
 
-      allow update: if isStaff() ||
+      allow update: if esAdmin() || esDocente() ||
                     (isSignedIn() &&
                      resource.data.studentEmail.lower() == emailOf(request.auth) &&
                      !('grade' in resource.data) &&

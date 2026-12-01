@@ -17,7 +17,7 @@ import {
   sePuedeAbrir,
 } from '../src/lib/recorrido';
 import { colegiosDe, esEquipoDeColegio } from '../src/lib/roles';
-import { calcularMetricas, entregasPorSemana, metricasDeCurso, recorridoPorClase, resumenDeEntregas } from '../src/lib/metricas';
+import { calcularMetricas, entregasPorSemana, metricasDeCurso, metricasGenerales, metricasPorNivel, notaPromedio, recorridoPorClase, resumenDeEntregas } from '../src/lib/metricas';
 import { avisoPrincipal, cuantoFalta, tonoDePaso } from '../src/lib/avisos';
 import { alcanceDeBorrado } from '../src/lib/borrado';
 import { contarPalabras, htmlATexto, textoAHtml, tieneTexto } from '../src/lib/contenido';
@@ -25,6 +25,7 @@ import { idDeYoutube, urlDeEmbed, urlDeYoutube } from '../src/lib/embeds';
 import { aInputLocal, todaviaNo, urgencia, yaPaso } from '../src/lib/fechas';
 import { alcanceDeCurso, etiquetaNivel, idDeCurso, inscripcionesDe, listaDeCursos, nivelEn, nivelesEn, nombreModulo } from '../src/lib/cursos';
 import { esMazo, extraerHtmlDeArtifact, prepararMazo, prepararParaMostrar, problemaDelHtml, LIMITE_HTML_BYTES } from '../src/lib/htmlClase';
+import { nivelesConActividad, seguimientoDelNivel } from '../src/lib/seguimiento';
 import { assignedId, entregaEsDeLaClase, submissionId, submissionIdExistente, syllabusId } from '../src/classKeys';
 
 let pasaron = 0;
@@ -656,6 +657,101 @@ prueba('HTML de clase: reconoce un mazo de Claude Slides y le pone su puente', (
   assert.equal((listo.match(/fintly-html/g) || []).length, 1);
   assert.ok(listo.indexOf('fintly-html') > listo.indexOf('deck-pager'), 'el puente va al final del body');
   assert.ok(!listo.includes('overflow-y:hidden'), 'al mazo no se le agrega el puente de alto de las lecturas');
+});
+
+// ── Seguimiento del docente ─────────────────────────────────────
+prueba('seguimiento: quién entregó, quién falta y qué está por corregir en cada clase', () => {
+  const BETO = 'beto@faro.edu.ar';
+  const CAMI = 'cami@faro.edu.ar';
+  const alumnos = [
+    alumno(ANA, COLE), alumno(BETO, COLE), alumno(CAMI, COLE),
+    alumno('otro@otro.edu.ar', 'Global School'), // otro colegio: no cuenta
+    alumno('nivel1@faro.edu.ar', COLE, 1),       // otro nivel: no cuenta
+  ];
+  const clases = [
+    clase(1, 1, { deadline: '2026-11-01T23:59' }),               // cerrada
+    clase(1, 2),                                                 // abierta
+    clase(1, 3, { unlockAt: '2026-11-20T08:00' }),               // programada
+  ];
+  const entregas = [
+    entrega(1, 1, { grade: 'Excelente' }),                                       // Ana, corregida
+    entrega(1, 1, { studentEmail: BETO, submittedAt: '2026-11-03T10:00' }),      // Beto, tarde y sin corregir
+    entrega(1, 2),                                                               // Ana, sin corregir
+  ];
+  const s = seguimientoDelNivel('finanzas', COLE, 0, alumnos, clases, entregas, AHORA);
+
+  assert.equal(s.alumnos.length, 3, 'sólo los de ese colegio y ese nivel');
+  assert.deepEqual(s.clases[0].entregaron.map((e) => e.alumno.email).sort(), [ANA, BETO]);
+  assert.deepEqual(s.clases[0].faltan.map((a) => a.email), [CAMI]);
+  assert.equal(s.clases[0].cerrada, true);
+  assert.equal(s.clases[2].abierta, false);
+  assert.equal(s.clases[0].entregaron.find((e) => e.alumno.email === BETO)!.tarde, true);
+
+  const cami = s.alumnos.find((f) => f.alumno.email === CAMI)!;
+  assert.deepEqual(cami.celdas.map((c) => c.estado), ['vencida', 'pendiente', 'programada']);
+  const ana = s.alumnos.find((f) => f.alumno.email === ANA)!;
+  assert.deepEqual(ana.celdas.map((c) => c.estado), ['corregida', 'sinCorregir', 'programada']);
+  assert.equal(ana.abiertas, 2);
+
+  assert.equal(s.porCorregir.length, 2);
+  assert.equal(s.porCorregir[0].alumno.email, ANA, 'la más vieja primero');
+  assert.equal(s.atrasados, 1, 'sólo Cami debe una clase vencida');
+  // Ana 2/2, Beto 1/2, Cami 0/2 → 50%
+  assert.equal(s.avancePromedio, 50);
+});
+
+prueba('seguimiento: niveles con alumnos o clases en el colegio', () => {
+  const alumnos = [alumno(ANA, COLE, 0), alumno('x@x', 'Global School', 3)];
+  const clases = [clase(1, 1, { level: 2 }), clase(1, 1, { level: 1, school: 'Global School' })];
+  assert.deepEqual(nivelesConActividad('finanzas', COLE, alumnos, clases), [0, 2]);
+});
+
+// ── Directivo: nota promedio y por nivel ────────────────────────
+prueba('nota promedio: escala de 1 a 4, ignora las sin corregir y normaliza las viejas', () => {
+  assert.deepEqual(notaPromedio([]), { valor: null, etiqueta: null, correcciones: 0 });
+  const n = notaPromedio([
+    entrega(1, 1, { grade: 'Excelente' }),
+    entrega(1, 2, { grade: 'Muy bueno' as any }), // vieja: cuenta como "Muy bien"
+    entrega(1, 3, { grade: 'Bien' }),
+    entrega(1, 4),                                 // sin corregir: no cuenta
+  ]);
+  assert.equal(n.valor, 3);
+  assert.equal(n.etiqueta, 'Muy bien');
+  assert.equal(n.correcciones, 3);
+});
+
+prueba('por nivel: cada nivel con sus alumnos, su avance y su nota', () => {
+  const BETO = 'beto@faro.edu.ar';
+  const alumnos = [alumno(ANA, COLE, 0), alumno(BETO, COLE, 1)];
+  const clases = [clase(1, 1), clase(1, 2), clase(1, 1, { level: 1 })];
+  const entregas = [
+    entrega(1, 1, { grade: 'Excelente' }),
+    entrega(1, 1, { studentEmail: BETO, classLevel: 1, grade: 'Puede mejorar' }),
+  ];
+  const filas = metricasPorNivel('finanzas', alumnos, clases, entregas, AHORA);
+  assert.deepEqual(filas.map((f) => [f.nivel, f.alumnos, f.avance, f.nota.etiqueta]), [
+    [0, 1, 50, 'Excelente'],
+    [1, 1, 100, 'Puede mejorar'],
+  ]);
+});
+
+prueba('métricas generales: suman todos los cursos y cuentan a cada alumno una vez', () => {
+  const BETO = 'beto@faro.edu.ar';
+  const alumnos: Student[] = [
+    { ...alumno(ANA, COLE), inscripciones: [{ course: 'finanzas', level: 0 }, { course: 'ia', level: 0 }] },
+    { ...alumno(BETO, COLE), inscripciones: [{ course: 'ia', level: 0 }] },
+  ];
+  const clases = [clase(1, 1), clase(1, 1, { course: 'ia' }), clase(1, 2, { course: 'ia' })];
+  const entregas = [
+    entrega(1, 1, { grade: 'Excelente' }),                                 // Ana, Finanzas: 100%
+    entrega(1, 1, { classCourse: 'ia', grade: 'Bien' }),                   // Ana, IA: 50%
+    entrega(1, 1, { classCourse: 'ia', studentEmail: BETO }),              // Beto, IA: 50%, sin corregir
+  ];
+  const g = metricasGenerales(['finanzas', 'ia', 'vida'], alumnos, clases, entregas, [COLE], AHORA);
+  assert.equal(g.alumnos, 2, 'Ana hace dos cursos pero es una sola alumna');
+  assert.equal(g.avance, 67, '(100 + 50 + 50) / 3');
+  assert.equal(g.nota.valor, 3, '(4 + 2) / 2');
+  assert.deepEqual(g.porCurso.map((c) => [c.curso, c.metricas.alumnos, c.sinCorregir]), [['finanzas', 1, 0], ['ia', 2, 1]], 'un curso sin alumnos no aparece');
 });
 
 // ── Resultado ───────────────────────────────────────────────────

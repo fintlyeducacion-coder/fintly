@@ -3,8 +3,8 @@
  * Qué puede hacer cada rol del campus.
  *
  *  - admin:     Ian y Francisco. Todo el campus, cuentas y roles.
- *  - directivo: supervisa SU colegio: métricas, alumnos y respuestas (y puede corregir).
- *  - docente:   de SU colegio, sólo ve lo que entregaron los alumnos y lo corrige.
+ *  - directivo: supervisa SUS colegios con métricas generales (avance, notas). No corrige.
+ *  - docente:   de SUS colegios, sigue a los alumnos, ve las clases y corrige.
  *  - alumno:    hace los cursos.
  *  - pausado:   registrado, todavía sin acceso.
  */
@@ -12,7 +12,7 @@ import type { User } from '../types';
 
 export type Rol = User['role'];
 
-/** Directivo o docente: gente de un colegio que entra al panel de entregas. */
+/** Directivo o docente: gente de un colegio (cada uno con su panel). */
 export const esEquipoDeColegio = (rol?: string | null) => rol === 'directivo' || rol === 'docente';
 
 /** Nombre para mostrar. */

@@ -356,7 +356,7 @@ function Proximamente({ onCerrar }: { onCerrar: () => void }) {
                 Nuevos cursos
               </span>
             </div>
-            <p className="text-[13px] text-slate-400 light:text-slate-600 mt-1">Lo que se viene después de Finanzas.</p>
+            <p className="text-[13px] text-slate-400 light:text-slate-600 mt-1">Los cursos que se vienen en Fintly.</p>
           </div>
           <button
             type="button"
