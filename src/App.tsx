@@ -393,8 +393,17 @@ export default function App() {
     }
 
     let submissionsQuery;
-    if (currentUser.role === 'admin' || esEquipoDeColegio(currentUser.role)) {
+    if (currentUser.role === 'admin') {
       submissionsQuery = collection(db, 'submissions');
+    } else if (esEquipoDeColegio(currentUser.role)) {
+      // Directivos y docentes: sólo las entregas de SUS colegios. La base lo
+      // exige (firestore.rules); antes se bajaban las de los seis colegios.
+      const suyos = colegiosDe(currentUser).slice(0, 30); // tope de 'in' en Firestore
+      if (suyos.length === 0) {
+        setSubmissions([]);
+        return;
+      }
+      submissionsQuery = query(collection(db, 'submissions'), where('school', 'in', suyos));
     } else {
       submissionsQuery = query(
         collection(db, 'submissions'),
@@ -595,7 +604,16 @@ export default function App() {
       return () => unsubscribeSelf();
     }
 
-    const studentsRef = collection(db, 'students');
+    // El admin ve todos los alumnos; directivos y docentes, sólo los de sus
+    // colegios (la base lo exige: ver firestore.rules).
+    const colegiosEquipo = colegiosDe(currentUser).slice(0, 30); // tope de 'in' en Firestore
+    if (currentUser.role !== 'admin' && colegiosEquipo.length === 0) {
+      setStudentsByState([]);
+      return;
+    }
+    const studentsRef = currentUser.role === 'admin'
+      ? collection(db, 'students')
+      : query(collection(db, 'students'), where('school', 'in', colegiosEquipo));
     const unsubscribe = onSnapshot(studentsRef, (snapshot) => {
       let loaded: Student[] = [];
       snapshot.forEach((sn) => {

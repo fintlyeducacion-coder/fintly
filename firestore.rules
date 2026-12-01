@@ -74,6 +74,14 @@ service cloud.firestore {
       return datosUsuario().get('colegios', [datosUsuario().school]);
     }
 
+    /**
+     * Directivo o docente de ESE colegio. Es la puerta para leer alumnos y
+     * entregas: cada uno ve sólo lo de sus colegios, no lo de los seis.
+     */
+    function esEquipoDe(colegio) {
+      return isStaff() && !esAdmin() && colegio in colegiosPropios();
+    }
+
     function isOwner(email) {
       return isSignedIn() && emailOf(request.auth) != "" && emailOf(request.auth) == email.lower();
     }
@@ -153,21 +161,23 @@ service cloud.firestore {
 
     // ── 3. Alumnos ───────────────────────────────────────────────
     match /students/{studentId} {
-      // PENDIENTE: este 'isStaff()' deja que un directivo lea los alumnos de
-      // los seis colegios. No se puede apretar todavía: falta correr el relleno
-      // de 'school' en las entregas desde el panel. Apretar antes deja a los
-      // directivos sin ver a sus propios alumnos.
+      // El admin lee todos; directivos y docentes, sólo los alumnos de SUS
+      // colegios (antes, 'isStaff()' les abría los de los seis). El campus ya
+      // los pide filtrados por colegio, así que la consulta pasa.
       //
       // La cláusula 'resource == null' permite enumerar correos (se distingue
       // "no existe" de "existe y no es tuyo"). Se deja a propósito: el listener
       // del alumno sobre su propio registro escucha un documento que todavía
       // puede no existir, y sin esto ningún alumno nuevo podría entrar.
-      allow read: if isStaff() || (isSignedIn() && (resource == null || resource.data.email.lower() == emailOf(request.auth)));
+      allow read: if esAdmin() ||
+                     (resource != null && esEquipoDe(resource.data.school)) ||
+                     (isSignedIn() && (resource == null || resource.data.email.lower() == emailOf(request.auth)));
 
-      // 'isStaff()' acá es necesario: la sincronización de progreso corre en el
-      // navegador del directivo y reescribe los registros de sus alumnos.
-      allow create: if isStaff() || (isSignedIn() && request.resource.data.email.lower() == emailOf(request.auth));
-      allow update: if isStaff() || (isSignedIn() && resource.data.email.lower() == emailOf(request.auth) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'school', 'level', 'inscripciones']));
+      // Escribe el admin, o el alumno su propio registro. Antes también
+      // 'isStaff()', porque el avance se guardaba desde el navegador del
+      // directivo; hoy se calcula sin escribir nada, así que sobraba.
+      allow create: if esAdmin() || (isSignedIn() && request.resource.data.email.lower() == emailOf(request.auth));
+      allow update: if esAdmin() || (isSignedIn() && resource.data.email.lower() == emailOf(request.auth) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'school', 'level', 'inscripciones']));
 
       // Borrar sí es sólo del admin. Antes cualquier directivo podía borrar a
       // los alumnos de los seis colegios, sin backups de los que recuperarlos.
@@ -186,14 +196,15 @@ service cloud.firestore {
     match /submissions/{submissionId} {
       // Sin 'resource == null': acá nadie lee un documento que pueda no existir,
       // así que la cláusula sólo servía para enumerar quién entregó qué.
-      allow get: if isStaff() || (isSignedIn() && resource.data.studentEmail.lower() == emailOf(request.auth));
+      // El admin lee todas; directivos y docentes, sólo las de SUS colegios
+      // (antes, las de los seis); el alumno, las suyas.
+      allow get, list: if esAdmin() ||
+                          esEquipoDe(resource.data.get('school', '')) ||
+                          (isSignedIn() && resource.data.studentEmail.lower() == emailOf(request.auth));
 
-      // PENDIENTE, igual que en students: depende del relleno de 'school'.
-      allow list: if isStaff() || (isSignedIn() && resource.data.studentEmail.lower() == emailOf(request.auth));
-
-      // El directivo mira métricas: no crea ni corrige entregas. Corrige el
-      // docente; el admin escribe por mantenimiento (relleno de 'school').
-      allow create: if esAdmin() || esDocente() ||
+      // Crear: el alumno la suya, o el admin por mantenimiento. El docente
+      // corrige entregas que ya existen (eso es 'update', más abajo).
+      allow create: if esAdmin() ||
                     (isSignedIn() &&
                      request.resource.data.studentEmail.lower() == emailOf(request.auth) &&
                      !request.resource.data.keys().hasAny(['grade', 'feedback', 'correctedBy', 'correctedAt']) &&
@@ -206,7 +217,13 @@ service cloud.firestore {
                       request.resource.data.school == colegioPropio()) &&
                      request.resource.data.responseText.size() <= 20000);
 
-      allow update: if esAdmin() || esDocente() ||
+      // El docente corrige SÓLO entregas de sus colegios, y al corregir sólo
+      // cambia la nota y la devolución: no puede tocar lo que escribió el alumno.
+      allow update: if esAdmin() ||
+                    (esDocente() &&
+                     resource.data.get('school', '') in colegiosPropios() &&
+                     request.resource.data.diff(resource.data).affectedKeys()
+                       .hasOnly(['grade', 'feedback', 'correctedBy', 'correctedAt'])) ||
                     (isSignedIn() &&
                      resource.data.studentEmail.lower() == emailOf(request.auth) &&
                      !('grade' in resource.data) &&
