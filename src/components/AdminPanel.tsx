@@ -288,6 +288,15 @@ export default function AdminPanel({
   // Las calcula ResumenAdmin (lib/metricas.ts): todos los cursos juntos y cada
   // uno por separado, cada alumno con su nivel en cada curso.
 
+  // Para las métricas, sólo quienes HOY tienen rol de alumno. Una ficha de
+  // alumno vieja (de alguien que pasó a docente o se borró) no tiene que
+  // sumar alumnos, entregas sin corregir ni notas.
+  const alumnosActuales = useMemo(() => {
+    if (allUsers.length === 0) return students;
+    const correos = new Set(allUsers.filter((u) => u.role === 'alumno').map((u) => u.email.toLowerCase().trim()));
+    return students.filter((s) => correos.has((s.email ?? '').toLowerCase().trim()));
+  }, [students, allUsers]);
+
   // Usuarios pendientes de aprobación (role === 'pausado'). Es de todo el campus, no de un curso.
   const pendingUsers = allUsers.filter(u => u.role === 'pausado');
   const activeUsers = allUsers.filter(u => u.role !== 'pausado');
@@ -547,7 +556,7 @@ export default function AdminPanel({
           >
             <ResumenAdmin
               cursos={cursos}
-              students={students}
+              students={alumnosActuales}
               classes={classes}
               submissions={submissions}
               colegios={ASSOCIATED_SCHOOLS}

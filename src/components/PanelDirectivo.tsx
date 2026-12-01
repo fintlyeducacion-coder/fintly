@@ -5,7 +5,7 @@
  * por clase ni alumno por alumno: eso es del docente (PanelDocente).
  */
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Award, CalendarCheck, ChevronDown, TrendingUp, Users } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Award, CalendarCheck, ChevronDown, TrendingUp, Users } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { ActivitySubmission, ClassItem, Curso, GradeType, Student, User } from '../types';
 import { CURSO_FINANZAS, cursoDeEntrega, etiquetaNivel, nivelesEn } from '../lib/cursos';
@@ -195,7 +195,16 @@ export default function PanelDirectivo({ students: todosLosAlumnos, cursos = [CU
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {misColegios.length > 1 && (
-            <SelectorColegio colegios={misColegios} valor={colegio} onCambio={setColegio} todos="Todos mis colegios" />
+            <>
+              {colegio && (
+                <button type="button" onClick={() => setColegio(null)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-white/[0.08] light:border-slate-200 text-[13px] font-semibold text-slate-300 light:text-slate-700 hover:bg-white/[0.05] light:hover:bg-slate-50 cursor-pointer">
+                  <ArrowLeft className="w-4 h-4" /> Todos mis colegios
+                </button>
+              )}
+              <SelectorColegio colegios={misColegios} valor={colegio} onCambio={setColegio} todos="Todos mis colegios"
+                sinAlumnos={misColegios.filter((c) => !todosLosAlumnos.some((s) => minus(s.school) === minus(c)))} />
+            </>
           )}
           {listaCursos.length > 1 && (
             <div className="flex bg-white/[0.04] light:bg-slate-100 p-1 rounded-xl border border-white/[0.06] light:border-slate-200 gap-1 max-w-full overflow-x-auto no-scrollbar" role="tablist" aria-label="Curso">

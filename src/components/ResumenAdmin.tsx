@@ -16,7 +16,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   UserCheck, ClipboardCheck, AlertTriangle, CheckCircle2, Users, TrendingUp,
-  Clock, Inbox, School, ChevronRight, ChevronDown, Award,
+  Clock, Inbox, School, ChevronRight, ChevronDown, Award, ArrowLeft,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { ActivitySubmission, ClassItem, Curso, GradeType, Student } from '../types';
@@ -25,7 +25,6 @@ import {
   PasoDelRecorrido, Semana,
 } from '../lib/metricas';
 import { CURSO_FINANZAS, cursoDeEntrega, etiquetaNivel, nivelesEn } from '../lib/cursos';
-import { calcularProgresos } from '../lib/recorrido';
 import { normalizarNota } from '../data';
 import SelectorColegio from './SelectorColegio';
 
@@ -301,17 +300,25 @@ export default function ResumenAdmin({
   const infoCurso = (id: string) => listaCursos.find((c) => c.id === id) ?? CURSO_FINANZAS;
 
   // Los datos del alcance elegido (colegio). Sin filtro, todo el campus.
+  // Sólo cuentan las entregas de quienes hoy son alumnos. Las de cuentas que
+  // dejaron de serlo (pruebas, cambios de rol, borradas) quedan en la base
+  // pero no suman "sin corregir" ni notas.
+  const entregasDeAlumnos = useMemo(() => {
+    const correos = new Set(todosLosAlumnos.map((s) => minus(s.email)));
+    return todasLasEntregas.filter((e) => correos.has(minus(e.studentEmail)));
+  }, [todosLosAlumnos, todasLasEntregas]);
+
   const { students, classes, submissions, colegios } = useMemo(() => {
-    if (!colegio) return { students: todosLosAlumnos, classes: todasLasClases, submissions: todasLasEntregas, colegios: listaDeColegios };
+    if (!colegio) return { students: todosLosAlumnos, classes: todasLasClases, submissions: entregasDeAlumnos, colegios: listaDeColegios };
     const st = todosLosAlumnos.filter((s) => minus(s.school) === minus(colegio));
     const correos = new Set(st.map((s) => minus(s.email)));
     return {
       students: st,
       classes: todasLasClases.filter((cl) => minus(cl.school) === minus(colegio)),
-      submissions: todasLasEntregas.filter((e) => minus(e.school) === minus(colegio) || correos.has(minus(e.studentEmail))),
+      submissions: entregasDeAlumnos.filter((e) => correos.has(minus(e.studentEmail))),
       colegios: [colegio],
     };
-  }, [colegio, todosLosAlumnos, todasLasClases, todasLasEntregas, listaDeColegios]);
+  }, [colegio, todosLosAlumnos, todasLasClases, entregasDeAlumnos, listaDeColegios]);
 
   const ahora = useMemo(() => new Date(), [students, classes, submissions]);
   const g = useMemo(
@@ -337,39 +344,12 @@ export default function ResumenAdmin({
     return listaDeColegios.map((nombre) => {
       const st = todosLosAlumnos.filter((s) => minus(s.school) === minus(nombre));
       const correos = new Set(st.map((s) => minus(s.email)));
-      const ent = todasLasEntregas.filter((e) => idsCursos.includes(cursoDeEntrega(e)) && (minus(e.school) === minus(nombre) || correos.has(minus(e.studentEmail))));
+      const ent = entregasDeAlumnos.filter((e) => idsCursos.includes(cursoDeEntrega(e)) && correos.has(minus(e.studentEmail)));
       const cl = todasLasClases.filter((c) => minus(c.school) === minus(nombre));
       return { nombre, g: metricasGenerales(idsCursos, st, cl, ent, [nombre], ahora), sinCorregir: ent.filter((e) => !normalizarNota(e.grade)).length };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colegio, verColegios, listaDeColegios, todosLosAlumnos, todasLasEntregas, todasLasClases, idsCursos.join('|'), ahora]);
-
-  // Por alumno, con un colegio elegido: los atrasados primero, después los de menos avance.
-  const porAlumno = useMemo(() => {
-    if (!colegio) return [];
-    const filas = new Map<string, { nombre: string; cursos: string[]; progress: number; total: number; atrasado: boolean; sinCorregir: number; ultima: string | null }>();
-    for (const id of idsCursos) {
-      for (const s of calcularProgresos(students, classes, submissions, ahora, id).filter((x) => nivelesEn(x, id).length > 0)) {
-        const k = minus(s.email) || s.name;
-        const f = filas.get(k) ?? { nombre: s.name, cursos: [], progress: 0, total: 0, atrasado: false, sinCorregir: 0, ultima: null };
-        f.cursos.push(nombreCurso(id));
-        f.progress += s.progress;
-        f.total += s.total;
-        f.atrasado ||= s.status === 'warn';
-        filas.set(k, f);
-      }
-    }
-    for (const e of entregasDelCurso) {
-      const f = filas.get(minus(e.studentEmail));
-      if (!f) continue;
-      if (!normalizarNota(e.grade)) f.sinCorregir++;
-      if (!f.ultima || e.submittedAt > f.ultima) f.ultima = e.submittedAt;
-    }
-    return [...filas.values()]
-      .map((f) => ({ ...f, pct: f.total > 0 ? Math.round((f.progress / f.total) * 100) : null }))
-      .sort((a, b) => Number(b.atrasado) - Number(a.atrasado) || (a.pct ?? -1) - (b.pct ?? -1) || a.nombre.localeCompare(b.nombre));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [colegio, students, classes, submissions, entregasDelCurso, ahora, idsCursos.join('|')]);
+  }, [colegio, verColegios, listaDeColegios, todosLosAlumnos, entregasDeAlumnos, todasLasClases, idsCursos.join('|'), ahora]);
 
   // Lo que hay que leer de cada gráfico, en una frase.
   const anteriores = semanas.slice(0, -1);
@@ -389,14 +369,24 @@ export default function ResumenAdmin({
   const hayPendientes = pendientes > 0 || r.sinCorregir > 0 || g.atrasados > 0;
   const queCurso = curso ? nombreCurso(curso) : 'todos los cursos';
   const sinAlumnos = curso ? [] : listaCursos.filter((c) => !g.porCurso.some((p) => p.curso === c.id)).map((c) => c.name);
+  // Colegios sin ningún alumno en los cursos que se miran: se marcan en el desplegable.
+  const colegiosSinAlumnos = listaDeColegios.filter((c) =>
+    !todosLosAlumnos.some((s) => minus(s.school) === minus(c) && idsCursos.some((id) => nivelesEn(s, id).length > 0))
+  );
   const titulo = curso ? `Cómo va ${nombreCurso(curso)}` : colegio ? `Cómo va ${colegio}` : 'Cómo va el campus';
 
   return (
     <div className="space-y-10">
       {/* ── Filtros: colegio y curso ─────────────────────────── */}
       <div className="flex flex-wrap items-center gap-3">
+        {colegio && listaDeColegios.length > 1 && (
+          <button type="button" onClick={() => setFiltro(null)}
+            className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-white/[0.08] light:border-slate-200 text-[13px] font-semibold text-slate-300 light:text-slate-700 hover:bg-white/[0.05] light:hover:bg-slate-50 cursor-pointer">
+            <ArrowLeft className="w-4 h-4" /> Todos los colegios
+          </button>
+        )}
         {listaDeColegios.length > 1 && (
-          <SelectorColegio colegios={listaDeColegios} valor={filtro} onCambio={(c) => { setFiltro(c); setColegioAbierto(null); }} todos="Todos los colegios" />
+          <SelectorColegio colegios={listaDeColegios} valor={filtro} onCambio={(c) => { setFiltro(c); setColegioAbierto(null); }} todos="Todos los colegios" sinAlumnos={colegiosSinAlumnos} />
         )}
         {listaCursos.length > 1 && (
           <div className="flex bg-white/[0.04] light:bg-slate-100 p-1 rounded-xl border border-white/[0.06] light:border-slate-200 gap-1 max-w-full overflow-x-auto no-scrollbar" role="tablist" aria-label="Curso">
@@ -420,6 +410,19 @@ export default function ResumenAdmin({
         )}
       </div>
 
+      {colegio && g.alumnos === 0 ? (
+        <div className={`${PANEL} p-8 text-center space-y-3`}>
+          <span className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center bg-sky-500/12 text-sky-300 light:bg-sky-100 light:text-sky-700"><School className="w-6 h-6" /></span>
+          <p className="text-[15px] font-semibold text-white light:text-slate-900">{colegio} todavía no tiene alumnos{curso ? ` en ${queCurso}` : ''}</p>
+          <p className="text-[13px] text-slate-400 light:text-slate-600">Cuando se aprueben alumnos de este colegio y se les asigne un curso, sus números van a aparecer acá.</p>
+          {listaDeColegios.length > 1 && (
+            <button type="button" onClick={() => setFiltro(null)} className="inline-flex items-center gap-1.5 mt-2 px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white text-[13px] font-semibold cursor-pointer">
+              <ArrowLeft className="w-4 h-4" /> Volver a todos los colegios
+            </button>
+          )}
+        </div>
+      ) : (
+      <>
       {/* ── Para atender ─────────────────────────────────────── */}
       <section className="space-y-4">
         <div>
@@ -622,48 +625,15 @@ export default function ResumenAdmin({
         </section>
       )}
 
-      {/* ── Entregas ─────────────────────────────────────────── */}
+      {/* ── Correcciones ───────────────────────────────────── */}
       <section className="space-y-4">
         <div>
-          <h2 className={SECCION}>Entregas de los alumnos</h2>
-          <p className={BAJADA}>Las respuestas las lee y corrige el docente de cada colegio. Acá ves si llegan, cuándo y si ya se corrigieron.</p>
+          <h2 className={SECCION}>Correcciones</h2>
+          <p className={BAJADA}>Las respuestas las lee y corrige el docente de cada colegio. Acá ves cuánto se corrigió y qué notas pusieron, de {queCurso} en {lugar}.</p>
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-          <div className={`${PANEL} lg:col-span-3 p-2`}>
-            <h3 className="text-[14px] font-semibold text-white light:text-slate-900 px-3 pt-3 pb-2">Últimas que llegaron</h3>
-            {r.recientes.length === 0 ? (
-              <p className="px-3 pb-4 text-[12px] text-slate-400 light:text-slate-600">Todavía no hay entregas.</p>
-            ) : (
-              <ul>
-                {r.recientes.map((e, i) => (
-                  <li key={`${e.alumno}-${e.fecha}-${i}`} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.03] light:hover:bg-slate-50">
-                    <span className="shrink-0 w-8 h-8 rounded-full bg-violet-500/15 text-violet-300 light:bg-violet-100 light:text-violet-700 flex items-center justify-center text-[12px] font-bold">
-                      {e.alumno.trim().charAt(0).toUpperCase()}
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[13px] font-semibold text-white light:text-slate-900 truncate">{e.alumno}</p>
-                      <p className="text-[12px] text-slate-400 light:text-slate-600 truncate">{!curso && listaCursos.length > 1 ? `${nombreCurso(e.curso)} · ` : ''}Clase {e.semana}: {e.clase}</p>
-                      <p className="text-[11px] text-slate-500 truncate">{e.colegio}, {cuando(e.fecha, ahora)}</p>
-                    </div>
-                    <div className="shrink-0 flex items-center gap-1.5">
-                      {e.aTiempo === false && (
-                        <span className="px-2 py-0.5 rounded-md border text-[11px] font-semibold bg-amber-500/10 text-amber-300 border-amber-500/25 light:bg-amber-50 light:text-amber-700 light:border-amber-200">Tarde</span>
-                      )}
-                      {e.nota ? (
-                        <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${COLOR_NOTA[e.nota].chip}`}>{e.nota}</span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-md border border-dashed text-[11px] font-semibold text-rose-300 border-rose-500/35 light:text-rose-700 light:border-rose-300">Sin corregir</span>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className={`${PANEL} lg:col-span-2 p-5 space-y-5`}>
+        <div className={`${PANEL} p-5 grid grid-cols-1 md:grid-cols-2 gap-6`}>
             <div>
-              <h3 className="text-[14px] font-semibold text-white light:text-slate-900">Correcciones</h3>
+              <h3 className="text-[14px] font-semibold text-white light:text-slate-900">Cuánto se corrigió</h3>
               <p className="text-[12px] text-slate-400 light:text-slate-600 mt-1">
                 {r.total === 0
                   ? 'Cuando lleguen entregas, acá vas a ver cuántas se corrigieron.'
@@ -684,45 +654,7 @@ export default function ResumenAdmin({
               ))}
             </div>
           </div>
-        </div>
       </section>
-
-      {/* ── Por alumno (con un colegio elegido) ──────────────── */}
-      {colegio && (
-        <section className="space-y-4">
-          <div>
-            <h2 className={SECCION}>Por alumno</h2>
-            <p className={BAJADA}>Alumnos de {colegio} en {queCurso}: primero los atrasados, después los de menos avance.</p>
-          </div>
-          {porAlumno.length === 0 ? (
-            <p className={`${PANEL} p-5 text-[12px] text-slate-400 light:text-slate-600`}>Todavía no hay alumnos de {colegio} en {queCurso}.</p>
-          ) : (
-            <div className={`${PANEL} divide-y divide-white/[0.06] light:divide-slate-200`}>
-              {porAlumno.map((a) => (
-                <div key={a.nombre} className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_200px] items-center gap-2 sm:gap-6 px-4 py-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="shrink-0 w-8 h-8 rounded-full bg-violet-500/15 text-violet-300 light:bg-violet-100 light:text-violet-700 flex items-center justify-center text-[12px] font-bold">
-                      {a.nombre.trim().charAt(0).toUpperCase()}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-[13px] font-semibold text-white light:text-slate-900 truncate">{a.nombre}</p>
-                      <p className="text-[11px] text-slate-500 truncate">
-                        {curso ? '' : `${a.cursos.join(', ')}, `}
-                        {a.ultima ? `última entrega ${cuando(a.ultima, ahora)}` : 'todavía sin entregas'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <div className="flex-1"><Barra pct={a.pct} /></div>
-                    <span className="w-24 text-[12px] text-slate-300 light:text-slate-700 tabular-nums">{a.pct === null ? 'Sin clases' : `${a.progress} de ${a.total}`}</span>
-                  </div>
-                  <Etiquetas atrasados={a.atrasado ? 1 : 0} sinCorregir={a.sinCorregir} />
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
 
       {/* ── Métricas de cada colegio (detrás de un botón) ────── */}
       {!colegio && listaDeColegios.length > 1 && (
@@ -794,6 +726,8 @@ export default function ResumenAdmin({
             </div>
           )}
         </section>
+      )}
+      </>
       )}
     </div>
   );

@@ -15,9 +15,11 @@ interface Props {
   onCambio: (colegio: string | null) => void;
   /** Texto de la opción que muestra todos juntos ("Todos mis colegios"). Sin texto, no hay esa opción. */
   todos?: string;
+  /** Colegios que todavía no tienen alumnos: se marcan en la lista. */
+  sinAlumnos?: string[];
 }
 
-export default function SelectorColegio({ colegios, valor, onCambio, todos }: Props) {
+export default function SelectorColegio({ colegios, valor, onCambio, todos, sinAlumnos = [] }: Props) {
   const [abierto, setAbierto] = useState(false);
   const caja = useRef<HTMLDivElement>(null);
 
@@ -81,6 +83,9 @@ export default function SelectorColegio({ colegios, valor, onCambio, todos }: Pr
                     }`}
                   >
                     <span className="flex-1 truncate">{c ?? todos}</span>
+                    {c !== null && sinAlumnos.includes(c) && (
+                      <span className={`shrink-0 text-[11px] ${activo ? 'text-white/75' : 'text-slate-500'}`}>Sin alumnos</span>
+                    )}
                     {activo && <Check className="w-4 h-4 shrink-0" />}
                   </button>
                   {c === null && i === 0 && <div className="my-1 h-px bg-white/[0.06] light:bg-slate-200" />}
