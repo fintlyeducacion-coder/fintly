@@ -64,35 +64,35 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Sin claves guardadas: GitHub se identifica ante Google (Workload Identity
+    # Federation) y recibe un permiso que vence solo en minutos. Google sólo lo
+    # acepta desde este repo (por su número) y desde la rama main. La cuenta
+    # 'github-publicador' sólo puede publicar el sitio: no toca la base.
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      # Sin la clave de Firebase cargada en el repo, se verifica igual pero no se publica.
-      - name: ¿Está la clave para publicar?
-        id: clave
-        env:
-          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-        run: |
-          if [ -z "$SA" ]; then
-            echo "::warning::Falta el secreto FIREBASE_SERVICE_ACCOUNT: se verificó todo, pero no se publica."
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@v4
-        if: steps.clave.outputs.ok == 'true'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
 
       - uses: actions/download-artifact@v4
-        if: steps.clave.outputs.ok == 'true'
         with:
           name: dist
           path: dist
 
-      # Publica SÓLO el sitio (hosting). Nunca las reglas ni la base: las reglas
-      # se publican a mano, después de revisarlas.
-      - uses: FirebaseExtended/action-hosting-deploy@v0
-        if: steps.clave.outputs.ok == 'true'
+      - uses: google-github-actions/auth@v2
         with:
-          repoToken: ${{ secrets.GITHUB_TOKEN }}
-          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          projectId: gen-lang-client-0176481845
-          channelId: live
+          workload_identity_provider: projects/897778308115/locations/global/workloadIdentityPools/github/providers/github-actions
+          service_account: github-publicador@gen-lang-client-0176481845.iam.gserviceaccount.com
+
+      # Publica SÓLO el sitio (--only hosting). Nunca las reglas ni la base:
+      # las reglas se publican a mano, después de revisarlas.
+      - name: Publicar en Firebase Hosting
+        run: npx firebase deploy --only hosting --project gen-lang-client-0176481845 --non-interactive --message "GitHub ${GITHUB_SHA::7}"
