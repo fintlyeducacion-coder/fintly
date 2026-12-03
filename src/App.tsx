@@ -346,13 +346,16 @@ export default function App() {
         suyos.length === 1 ? where('school', '==', suyos[0]) : where('school', 'in', suyos.slice(0, 30))
       );
     } else {
-      // Alumno: las clases de su colegio. Ya no se filtra por nivel: puede
-      // cursar varios cursos, cada uno en un nivel distinto. Las reglas de
-      // seguridad ya limitan la lectura a su colegio.
+      // Alumno: sólo las clases de su colegio Y de los niveles que cursa.
+      // Antes bajaba todas las de su colegio (los cuatro niveles de todos los
+      // cursos) aunque usara una sola. El curso se separa después en pantalla:
+      // las clases viejas de Finanzas no tienen campo 'course' para filtrarlo acá.
       if (!currentUser.school) { setClasses([]); return; }
+      const niveles = Array.from(new Set(inscripcionesDe(currentUser).map((i) => i.level))).slice(0, 30);
       classesQuery = query(
         collection(db, 'classes'),
-        where('school', '==', currentUser.school)
+        where('school', '==', currentUser.school),
+        niveles.length === 1 ? where('level', '==', niveles[0]) : where('level', 'in', niveles)
       );
     }
 
