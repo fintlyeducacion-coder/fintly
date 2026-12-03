@@ -9,3 +9,9 @@ coverage/
 
 # Notas internas (el repo es público)
 TAREAS.md
+
+# Firebase (emulador y CLI)
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+.firebase/

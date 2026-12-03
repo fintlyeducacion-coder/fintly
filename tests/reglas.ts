@@ -1,0 +1,225 @@
+/**
+ * Pruebas de las reglas de seguridad de Firestore (firestore.rules).
+ *
+ * Corren contra el EMULADOR de Firebase, nunca contra la base real:
+ *   npm run test:reglas
+ *
+ * Cada caso dice quién intenta qué y si tiene que poder o no. Si alguien
+ * cambia las reglas y abre algo que no debía (o rompe un permiso que el campus
+ * necesita), esto falla y el cambio no se publica.
+ */
+import { readFileSync } from 'node:fs';
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+  RulesTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import {
+  collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where,
+} from 'firebase/firestore';
+
+// ── Personas de prueba ───────────────────────────────────────────
+const ADMIN = 'fargenti01@gmail.com';              // dueño (esPropietario)
+const ADMIN_ROL = 'admin.rol@fintly.test';         // admin por rol en 'users'
+const DOCENTE_SG = 'docente.sg@fintly.test';       // docente de SouthGreek
+const DOCENTE_2 = 'docente.dos@fintly.test';       // docente con dos colegios
+const DIRECTIVO_SG = 'directivo.sg@fintly.test';   // directivo de SouthGreek
+const ALUMNO_SG = 'alumno.sg@fintly.test';         // alumno de SouthGreek
+const ALUMNO_FARO = 'alumno.faro@fintly.test';     // alumno de Faro Benavidez
+const PAUSADO = 'pausado@fintly.test';             // registrado, sin aprobar
+const DESCONOCIDO = 'nadie@fintly.test';           // tiene Google, no está en 'users'
+
+const SG = 'SouthGreek';
+const FARO = 'Faro Benavidez';
+
+const idAlumno = (email: string) => email.replace(/[^a-zA-Z0-9_.-]/g, '_');
+const idEntrega = (email: string, w: number) => `${idAlumno(email)}_l0_m1_w${w}`;
+
+let env: RulesTestEnvironment;
+
+const como = (email: string | null) =>
+  email ? env.authenticatedContext(email, { email, email_verified: true }).firestore() : env.unauthenticatedContext().firestore();
+
+// ── Mini motor de pruebas (igual que tests/run.ts) ───────────────
+let pasaron = 0;
+const fallas: string[] = [];
+async function caso(nombre: string, fn: () => Promise<unknown>) {
+  try {
+    await fn();
+    pasaron++;
+  } catch (e) {
+    fallas.push(`✗ ${nombre}\n    ${(e as Error).message.split('\n')[0]}`);
+  }
+}
+const puede = (nombre: string, fn: () => Promise<unknown>) => caso(`PUEDE: ${nombre}`, () => assertSucceeds(fn()));
+const noPuede = (nombre: string, fn: () => Promise<unknown>) => caso(`NO PUEDE: ${nombre}`, () => assertFails(fn()));
+
+// ── Datos de arranque (se cargan salteando las reglas) ───────────
+async function sembrar() {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const usuario = (email: string, datos: Record<string, unknown>) =>
+      setDoc(doc(db, 'users', email), { email, name: email.split('@')[0], initials: 'X', ...datos });
+    await usuario(ADMIN_ROL, { role: 'admin', school: 'Fintly Campus Virtual' });
+    await usuario(DOCENTE_SG, { role: 'docente', school: SG, colegios: [SG] });
+    await usuario(DOCENTE_2, { role: 'docente', school: SG, colegios: [SG, FARO] });
+    await usuario(DIRECTIVO_SG, { role: 'directivo', school: SG });
+    await usuario(ALUMNO_SG, { role: 'alumno', school: SG, level: 0 });
+    await usuario(ALUMNO_FARO, { role: 'alumno', school: FARO, level: 0 });
+    await usuario(PAUSADO, { role: 'pausado', school: SG, level: 0 });
+
+    const alumno = (email: string, school: string) =>
+      setDoc(doc(db, 'students', idAlumno(email)), { email, name: 'x', initials: 'X', level: 0, school, progress: 0, total: 0, status: 'ok' });
+    await alumno(ALUMNO_SG, SG);
+    await alumno(ALUMNO_FARO, FARO);
+
+    const entrega = (email: string, school: string, w: number, extra: Record<string, unknown> = {}) =>
+      setDoc(doc(db, 'submissions', idEntrega(email, w)), {
+        classLevel: 0, classModule: 1, classWeek: w, studentEmail: email, school,
+        responseText: 'mi respuesta', submittedAt: '2026-11-20T10:00:00Z', ...extra,
+      });
+    await entrega(ALUMNO_SG, SG, 1);
+    await entrega(ALUMNO_SG, SG, 2, { grade: 'Bien', feedback: 'ok', correctedBy: DOCENTE_SG, correctedAt: '2026-11-21T10:00:00Z' });
+    await entrega(ALUMNO_FARO, FARO, 1);
+
+    await setDoc(doc(db, 'classes', 'syllabus_l0_m1_w1'), { level: 0, module: 1, week: 1, title: 'Plantilla', isSyllabus: true });
+    await setDoc(doc(db, 'classes', 'sg_l0_m1_w1'), { level: 0, module: 1, week: 1, title: 'Clase SG', school: SG });
+    await setDoc(doc(db, 'classes', 'faro_l0_m1_w1'), { level: 0, module: 1, week: 1, title: 'Clase Faro', school: FARO });
+    await setDoc(doc(db, 'contenidos', 'c_1'), { html: '<p>hola</p>', nombre: 'x', tipo: 'lectura', bytes: 11 });
+    await setDoc(doc(db, 'courses', 'vida-adulta'), { name: 'Vida Adulta' });
+  });
+}
+
+async function main() {
+  env = await initializeTestEnvironment({
+    projectId: 'demo-fintly',
+    firestore: { rules: readFileSync(process.env.REGLAS ?? 'firestore.rules', 'utf8'), host: '127.0.0.1', port: 8080 },
+  });
+
+  // ── 1. Cuentas (users) ─────────────────────────────────────────
+  await sembrar();
+  await puede('cada uno lee su propia cuenta', () => getDoc(doc(como(ALUMNO_SG), 'users', ALUMNO_SG)));
+  await noPuede('un alumno lee la cuenta de otro', () => getDoc(doc(como(ALUMNO_SG), 'users', ALUMNO_FARO)));
+  await noPuede('un docente lee la cuenta de un alumno', () => getDoc(doc(como(DOCENTE_SG), 'users', ALUMNO_SG)));
+  await puede('el admin lee cualquier cuenta', () => getDoc(doc(como(ADMIN), 'users', ALUMNO_SG)));
+  await puede('el admin por rol lee cualquier cuenta', () => getDoc(doc(como(ADMIN_ROL), 'users', ALUMNO_SG)));
+  await noPuede('alguien sin sesión lee cuentas', () => getDoc(doc(como(null), 'users', ALUMNO_SG)));
+  await puede('una cuenta nueva nace "pausado"', () => setDoc(doc(como(DESCONOCIDO), 'users', DESCONOCIDO), { email: DESCONOCIDO, role: 'pausado' }));
+  await noPuede('una cuenta nueva nace "alumno" (se saltaría la aprobación)', () => setDoc(doc(como(DESCONOCIDO), 'users', DESCONOCIDO), { email: DESCONOCIDO, role: 'alumno', school: SG }));
+  await noPuede('una cuenta nueva nace "admin"', () => setDoc(doc(como(DESCONOCIDO), 'users', DESCONOCIDO), { email: DESCONOCIDO, role: 'admin' }));
+  await noPuede('alguien crea la cuenta de OTRO', () => setDoc(doc(como(DESCONOCIDO), 'users', 'otro@fintly.test'), { email: 'otro@fintly.test', role: 'pausado' }));
+  await puede('el alumno cambia su nombre', () => updateDoc(doc(como(ALUMNO_SG), 'users', ALUMNO_SG), { name: 'Nuevo nombre' }));
+  await noPuede('el alumno se cambia el rol', () => updateDoc(doc(como(ALUMNO_SG), 'users', ALUMNO_SG), { role: 'admin' }));
+  await noPuede('el alumno se cambia de colegio', () => updateDoc(doc(como(ALUMNO_SG), 'users', ALUMNO_SG), { school: FARO }));
+  await noPuede('el alumno se cambia el nivel', () => updateDoc(doc(como(ALUMNO_SG), 'users', ALUMNO_SG), { level: 3 }));
+  await noPuede('el docente se agrega colegios', () => updateDoc(doc(como(DOCENTE_SG), 'users', DOCENTE_SG), { colegios: [SG, FARO] }));
+  await noPuede('el directivo se hace admin', () => updateDoc(doc(como(DIRECTIVO_SG), 'users', DIRECTIVO_SG), { role: 'admin' }));
+  await noPuede('el pausado se aprueba solo', () => updateDoc(doc(como(PAUSADO), 'users', PAUSADO), { role: 'alumno' }));
+  await puede('el admin aprueba una cuenta', () => updateDoc(doc(como(ADMIN), 'users', PAUSADO), { role: 'alumno' }));
+  await sembrar();
+  await noPuede('un alumno borra su cuenta', () => deleteDoc(doc(como(ALUMNO_SG), 'users', ALUMNO_SG)));
+  await noPuede('un docente borra una cuenta', () => deleteDoc(doc(como(DOCENTE_SG), 'users', ALUMNO_SG)));
+
+  // ── 2. Clases ──────────────────────────────────────────────────
+  await puede('el alumno lee las clases de su colegio', () => getDocs(query(collection(como(ALUMNO_SG), 'classes'), where('school', '==', SG))));
+  await noPuede('el alumno lee las clases de otro colegio', () => getDoc(doc(como(ALUMNO_SG), 'classes', 'faro_l0_m1_w1')));
+  await noPuede('el alumno pide TODAS las clases', () => getDocs(collection(como(ALUMNO_SG), 'classes')));
+  await noPuede('el alumno lee las plantillas del syllabus', () => getDoc(doc(como(ALUMNO_SG), 'classes', 'syllabus_l0_m1_w1')));
+  await puede('el docente con dos colegios lee las clases de ambos', () => getDocs(query(collection(como(DOCENTE_2), 'classes'), where('school', 'in', [SG, FARO]))));
+  await noPuede('el docente de SG lee clases de Faro', () => getDoc(doc(como(DOCENTE_SG), 'classes', 'faro_l0_m1_w1')));
+  await noPuede('el pausado lee clases', () => getDoc(doc(como(PAUSADO), 'classes', 'sg_l0_m1_w1')));
+  await puede('el admin lee toda la biblioteca', () => getDocs(collection(como(ADMIN), 'classes')));
+  await noPuede('el docente edita una clase', () => updateDoc(doc(como(DOCENTE_SG), 'classes', 'sg_l0_m1_w1'), { title: 'x' }));
+  await noPuede('el directivo borra una clase', () => deleteDoc(doc(como(DIRECTIVO_SG), 'classes', 'sg_l0_m1_w1')));
+  await puede('el admin edita una clase', () => updateDoc(doc(como(ADMIN), 'classes', 'sg_l0_m1_w1'), { title: 'x' }));
+
+  // ── 3. Contenidos (lecturas y presentaciones) y cursos ─────────
+  await puede('un alumno aprobado lee un contenido', () => getDoc(doc(como(ALUMNO_SG), 'contenidos', 'c_1')));
+  await noPuede('un pausado lee un contenido', () => getDoc(doc(como(PAUSADO), 'contenidos', 'c_1')));
+  await noPuede('alguien sin sesión lee un contenido', () => getDoc(doc(como(null), 'contenidos', 'c_1')));
+  await noPuede('un docente sube un contenido', () => setDoc(doc(como(DOCENTE_SG), 'contenidos', 'c_2'), { html: '<p>x</p>' }));
+  await puede('el admin sube un contenido', () => setDoc(doc(como(ADMIN), 'contenidos', 'c_2'), { html: '<p>x</p>', nombre: 'x', tipo: 'lectura', bytes: 8 }));
+  await noPuede('el admin sube un contenido de más de 900 KB', () => setDoc(doc(como(ADMIN), 'contenidos', 'c_3'), { html: 'x'.repeat(900_001) }));
+  await noPuede('nadie modifica un contenido (son inmutables)', () => updateDoc(doc(como(ADMIN), 'contenidos', 'c_1'), { html: '<p>cambio</p>' }));
+  await puede('un aprobado lee los cursos', () => getDoc(doc(como(ALUMNO_SG), 'courses', 'vida-adulta')));
+  await noPuede('un docente crea un curso', () => setDoc(doc(como(DOCENTE_SG), 'courses', 'nuevo'), { name: 'x' }));
+
+  // ── 4. Fichas de alumno (students) ─────────────────────────────
+  await sembrar();
+  await puede('el alumno lee su propia ficha', () => getDoc(doc(como(ALUMNO_SG), 'students', idAlumno(ALUMNO_SG))));
+  await noPuede('el alumno lee la ficha de otro', () => getDoc(doc(como(ALUMNO_SG), 'students', idAlumno(ALUMNO_FARO))));
+  await puede('el docente lee los alumnos de SU colegio (consulta filtrada)', () => getDocs(query(collection(como(DOCENTE_SG), 'students'), where('school', 'in', [SG]))));
+  await noPuede('el docente lee un alumno de OTRO colegio', () => getDoc(doc(como(DOCENTE_SG), 'students', idAlumno(ALUMNO_FARO))));
+  await noPuede('el docente pide TODOS los alumnos', () => getDocs(collection(como(DOCENTE_SG), 'students')));
+  await puede('el directivo lee los alumnos de su colegio', () => getDocs(query(collection(como(DIRECTIVO_SG), 'students'), where('school', 'in', [SG]))));
+  await noPuede('el directivo lee un alumno de otro colegio', () => getDoc(doc(como(DIRECTIVO_SG), 'students', idAlumno(ALUMNO_FARO))));
+  await puede('el docente con dos colegios lee alumnos de ambos', () => getDocs(query(collection(como(DOCENTE_2), 'students'), where('school', 'in', [SG, FARO]))));
+  await puede('el admin lee todos los alumnos', () => getDocs(collection(como(ADMIN), 'students')));
+  await noPuede('el docente modifica una ficha de alumno', () => updateDoc(doc(como(DOCENTE_SG), 'students', idAlumno(ALUMNO_SG)), { progress: 99 }));
+  await noPuede('el alumno se cambia de colegio en su ficha', () => updateDoc(doc(como(ALUMNO_SG), 'students', idAlumno(ALUMNO_SG)), { school: FARO }));
+  await puede('el alumno marca su ficha como registrada', () => setDoc(doc(como(ALUMNO_SG), 'students', idAlumno(ALUMNO_SG)), { registered: true }, { merge: true }));
+  await noPuede('el docente borra un alumno', () => deleteDoc(doc(como(DOCENTE_SG), 'students', idAlumno(ALUMNO_SG))));
+
+  // ── 5. Entregas (submissions) ──────────────────────────────────
+  await sembrar();
+  await puede('el alumno lee su entrega', () => getDoc(doc(como(ALUMNO_SG), 'submissions', idEntrega(ALUMNO_SG, 1))));
+  await puede('el alumno lista sus entregas', () => getDocs(query(collection(como(ALUMNO_SG), 'submissions'), where('studentEmail', '==', ALUMNO_SG))));
+  await noPuede('el alumno lee la entrega de otro', () => getDoc(doc(como(ALUMNO_SG), 'submissions', idEntrega(ALUMNO_FARO, 1))));
+  await noPuede('el alumno pide TODAS las entregas', () => getDocs(collection(como(ALUMNO_SG), 'submissions')));
+  await puede('el docente lee las entregas de su colegio (consulta filtrada)', () => getDocs(query(collection(como(DOCENTE_SG), 'submissions'), where('school', 'in', [SG]))));
+  await noPuede('el docente lee una entrega de otro colegio', () => getDoc(doc(como(DOCENTE_SG), 'submissions', idEntrega(ALUMNO_FARO, 1))));
+  await noPuede('el docente pide TODAS las entregas', () => getDocs(collection(como(DOCENTE_SG), 'submissions')));
+  await puede('el directivo lee las entregas de su colegio', () => getDocs(query(collection(como(DIRECTIVO_SG), 'submissions'), where('school', 'in', [SG]))));
+  await puede('el admin lee todas las entregas', () => getDocs(collection(como(ADMIN), 'submissions')));
+
+  await puede('el alumno entrega una actividad', () => setDoc(doc(como(ALUMNO_SG), 'submissions', idEntrega(ALUMNO_SG, 3)), {
+    classLevel: 0, classModule: 1, classWeek: 3, studentEmail: ALUMNO_SG, school: SG, responseText: 'hola', submittedAt: 'x' }));
+  await noPuede('el alumno entrega a nombre de OTRO', () => setDoc(doc(como(ALUMNO_SG), 'submissions', idEntrega(ALUMNO_FARO, 3)), {
+    classLevel: 0, classModule: 1, classWeek: 3, studentEmail: ALUMNO_FARO, school: FARO, responseText: 'hola', submittedAt: 'x' }));
+  await noPuede('el alumno entrega con nota ya puesta', () => setDoc(doc(como(ALUMNO_SG), 'submissions', idEntrega(ALUMNO_SG, 4)), {
+    classLevel: 0, classModule: 1, classWeek: 4, studentEmail: ALUMNO_SG, school: SG, responseText: 'hola', submittedAt: 'x', grade: 'Excelente' }));
+  await noPuede('el alumno entrega diciendo que es de otro colegio', () => setDoc(doc(como(ALUMNO_SG), 'submissions', idEntrega(ALUMNO_SG, 5)), {
+    classLevel: 0, classModule: 1, classWeek: 5, studentEmail: ALUMNO_SG, school: FARO, responseText: 'hola', submittedAt: 'x' }));
+  await noPuede('el alumno entrega un texto de más de 20.000 caracteres', () => setDoc(doc(como(ALUMNO_SG), 'submissions', idEntrega(ALUMNO_SG, 6)), {
+    classLevel: 0, classModule: 1, classWeek: 6, studentEmail: ALUMNO_SG, school: SG, responseText: 'x'.repeat(20_001), submittedAt: 'x' }));
+  await puede('el alumno corrige su entrega antes de que la corrijan', () => updateDoc(doc(como(ALUMNO_SG), 'submissions', idEntrega(ALUMNO_SG, 1)), { responseText: 'versión 2' }));
+  await noPuede('el alumno reescribe una entrega YA corregida', () => updateDoc(doc(como(ALUMNO_SG), 'submissions', idEntrega(ALUMNO_SG, 2)), { responseText: 'otra cosa' }));
+  await noPuede('el alumno se pone la nota', () => updateDoc(doc(como(ALUMNO_SG), 'submissions', idEntrega(ALUMNO_SG, 1)), { grade: 'Excelente' }));
+
+  await sembrar();
+  await puede('el docente corrige una entrega de su colegio (nota y devolución)', () => setDoc(doc(como(DOCENTE_SG), 'submissions', idEntrega(ALUMNO_SG, 1)),
+    { grade: 'Muy bien', feedback: 'Buen trabajo', correctedBy: DOCENTE_SG, correctedAt: 'x' }, { merge: true }));
+  await noPuede('el docente cambia el texto del alumno al corregir', () => setDoc(doc(como(DOCENTE_SG), 'submissions', idEntrega(ALUMNO_SG, 1)),
+    { grade: 'Bien', responseText: 'texto inventado' }, { merge: true }));
+  await noPuede('el docente corrige una entrega de OTRO colegio', () => setDoc(doc(como(DOCENTE_SG), 'submissions', idEntrega(ALUMNO_FARO, 1)),
+    { grade: 'Bien', feedback: 'x', correctedBy: DOCENTE_SG, correctedAt: 'x' }, { merge: true }));
+  await noPuede('el docente inventa una entrega', () => setDoc(doc(como(DOCENTE_SG), 'submissions', idEntrega(ALUMNO_SG, 9)), {
+    classLevel: 0, classModule: 1, classWeek: 9, studentEmail: ALUMNO_SG, school: SG, responseText: 'x', submittedAt: 'x' }));
+  await noPuede('el directivo corrige una entrega', () => setDoc(doc(como(DIRECTIVO_SG), 'submissions', idEntrega(ALUMNO_SG, 1)),
+    { grade: 'Bien', feedback: 'x', correctedBy: DIRECTIVO_SG, correctedAt: 'x' }, { merge: true }));
+  await noPuede('el docente borra una entrega', () => deleteDoc(doc(como(DOCENTE_SG), 'submissions', idEntrega(ALUMNO_SG, 1))));
+  await noPuede('el alumno borra su entrega', () => deleteDoc(doc(como(ALUMNO_SG), 'submissions', idEntrega(ALUMNO_SG, 1))));
+  await puede('el admin borra una entrega', () => deleteDoc(doc(como(ADMIN), 'submissions', idEntrega(ALUMNO_SG, 1))));
+
+  // ── 6. Cola de correos y colecciones que no existen ────────────
+  await noPuede('un docente encola un mail', () => setDoc(doc(como(DOCENTE_SG), 'mail', 'm1'), { to: 'x@x.com', message: {} }));
+  await noPuede('un alumno lee la cola de mails', () => getDocs(collection(como(ALUMNO_SG), 'mail')));
+  await noPuede('alguien escribe en una colección inventada', () => setDoc(doc(como(ALUMNO_SG), 'cualquiera', 'x'), { a: 1 }));
+  await noPuede('alguien sin sesión lee entregas', () => getDoc(doc(como(null), 'submissions', idEntrega(ALUMNO_SG, 1))));
+
+  await env.cleanup();
+
+  if (fallas.length > 0) {
+    console.error(fallas.join('\n'));
+    console.error(`\n${fallas.length} reglas fallaron, ${pasaron} pasaron`);
+    process.exit(1);
+  }
+  console.log(`✓ ${pasaron} pruebas de reglas pasaron`);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

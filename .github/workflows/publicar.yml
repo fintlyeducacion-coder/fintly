@@ -1,0 +1,98 @@
+# Verificar y publicar el campus.
+#
+# En cada push a main (de Ian o de Francisco):
+#   1. Compila y corre TODAS las pruebas: lógica, tipos y reglas de seguridad
+#      (las reglas, contra el emulador de Firebase, nunca contra la base real).
+#   2. Solo si todo pasó, publica en Firebase Hosting.
+# Si algo falla, no se publica nada y el campus sigue con la versión anterior.
+#
+# En un pull request sólo verifica (no publica).
+
+name: Verificar y publicar
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Si llegan dos pushes seguidos, se publica sólo el último.
+concurrency:
+  group: publicar-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Tipos (TypeScript)
+        run: npm run lint
+
+      - name: Pruebas de lógica
+        run: npm test
+
+      - name: Pruebas de reglas de seguridad (emulador)
+        run: npm run test:reglas
+
+      - name: Armar la versión final
+        run: npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          retention-days: 7
+
+  publicar:
+    needs: verificar
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Sin la clave de Firebase cargada en el repo, se verifica igual pero no se publica.
+      - name: ¿Está la clave para publicar?
+        id: clave
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$SA" ]; then
+            echo "::warning::Falta el secreto FIREBASE_SERVICE_ACCOUNT: se verificó todo, pero no se publica."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.clave.outputs.ok == 'true'
+
+      - uses: actions/download-artifact@v4
+        if: steps.clave.outputs.ok == 'true'
+        with:
+          name: dist
+          path: dist
+
+      # Publica SÓLO el sitio (hosting). Nunca las reglas ni la base: las reglas
+      # se publican a mano, después de revisarlas.
+      - uses: FirebaseExtended/action-hosting-deploy@v0
+        if: steps.clave.outputs.ok == 'true'
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: gen-lang-client-0176481845
+          channelId: live
