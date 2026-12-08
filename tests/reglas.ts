@@ -16,7 +16,7 @@ import {
   RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
-  addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where,
+  addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 
 // ── Personas de prueba ───────────────────────────────────────────
@@ -202,6 +202,61 @@ async function main() {
   await noPuede('el docente borra una entrega', () => deleteDoc(doc(como(DOCENTE_SG), 'submissions', idEntrega(ALUMNO_SG, 1))));
   await noPuede('el alumno borra su entrega', () => deleteDoc(doc(como(ALUMNO_SG), 'submissions', idEntrega(ALUMNO_SG, 1))));
   await puede('el admin borra una entrega', () => deleteDoc(doc(como(ADMIN), 'submissions', idEntrega(ALUMNO_SG, 1))));
+
+  // ── 5b. Texto de las entregas (respuestas) ─────────────────────
+  // Mismo id que la entrega. El alumno los escribe juntos en un lote.
+  await sembrar();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'respuestas', idEntrega(ALUMNO_SG, 1)), { studentEmail: ALUMNO_SG, school: SG, classLevel: 0, responseText: 'mi respuesta' });
+    await setDoc(doc(db, 'respuestas', idEntrega(ALUMNO_SG, 2)), { studentEmail: ALUMNO_SG, school: SG, classLevel: 0, responseText: 'mi respuesta' });
+    await setDoc(doc(db, 'respuestas', idEntrega(ALUMNO_FARO, 1)), { studentEmail: ALUMNO_FARO, school: FARO, classLevel: 0, responseText: 'mi respuesta' });
+  });
+  const liviana = (w: number, extra: Record<string, unknown> = {}) =>
+    ({ classLevel: 0, classModule: 1, classWeek: w, studentEmail: ALUMNO_SG, school: SG, submittedAt: 'x', ...extra });
+  const texto = (extra: Record<string, unknown> = {}) =>
+    ({ studentEmail: ALUMNO_SG, school: SG, classLevel: 0, responseText: 'mi texto', ...extra });
+  const entregarEnLote = (w: number, entrega: Record<string, unknown>, respuesta: Record<string, unknown>, quien = ALUMNO_SG, id = idEntrega(ALUMNO_SG, w)) => {
+    const db = como(quien);
+    const lote = writeBatch(db);
+    lote.set(doc(db, 'submissions', id), entrega);
+    lote.set(doc(db, 'respuestas', id), respuesta);
+    return lote.commit();
+  };
+
+  await puede('el alumno entrega en lote: entrega sin texto + su respuesta', () => entregarEnLote(3, liviana(3), texto()));
+  await puede('el alumno vuelve a entregar en lote antes de la corrección', () => entregarEnLote(3, liviana(3), texto({ responseText: 'versión 2' })));
+  await puede('el alumno vuelve a entregar con la versión nueva una entrega VIEJA (con texto adentro)', () => entregarEnLote(1, liviana(1), texto({ responseText: 'nueva' })));
+  await noPuede('una respuesta sin su entrega', () => setDoc(doc(como(ALUMNO_SG), 'respuestas', idEntrega(ALUMNO_SG, 8)), texto()));
+  await noPuede('el alumno escribe la respuesta de OTRO', () => setDoc(doc(como(ALUMNO_SG), 'respuestas', idEntrega(ALUMNO_FARO, 1)), texto({ studentEmail: ALUMNO_FARO, school: FARO })));
+  await noPuede('el alumno pone su texto en la entrega de otro (con su propio correo)', () => setDoc(doc(como(ALUMNO_SG), 'respuestas', idEntrega(ALUMNO_FARO, 1)), texto()));
+  await noPuede('respuesta con un colegio distinto al de la entrega', () => entregarEnLote(4, liviana(4), texto({ school: FARO })));
+  await noPuede('respuesta sin colegio cuando la entrega lo tiene (el docente no la encontraría)', () => entregarEnLote(4, liviana(4), { studentEmail: ALUMNO_SG, classLevel: 0, responseText: 'x' }));
+  await noPuede('respuesta con otro nivel que la entrega', () => entregarEnLote(4, liviana(4), texto({ classLevel: 1 })));
+  await noPuede('respuesta con un campo de más (para guardar otra cosa)', () => entregarEnLote(4, liviana(4), texto({ nota: 'Excelente' })));
+  await noPuede('respuesta de más de 20.000 caracteres', () => entregarEnLote(4, liviana(4), texto({ responseText: 'x'.repeat(20_001) })));
+  await noPuede('el alumno cambia el texto de una entrega YA corregida', () => setDoc(doc(como(ALUMNO_SG), 'respuestas', idEntrega(ALUMNO_SG, 2)), texto({ responseText: 'otra cosa' })));
+  await noPuede('el docente cambia el texto de un alumno', () => setDoc(doc(como(DOCENTE_SG), 'respuestas', idEntrega(ALUMNO_SG, 3)), texto({ responseText: 'inventado' })));
+
+  await puede('el alumno lista sus respuestas', () => getDocs(query(collection(como(ALUMNO_SG), 'respuestas'), where('studentEmail', '==', ALUMNO_SG))));
+  await noPuede('el alumno lee la respuesta de otro', () => getDoc(doc(como(ALUMNO_SG), 'respuestas', idEntrega(ALUMNO_FARO, 1))));
+  await noPuede('el alumno pide TODAS las respuestas', () => getDocs(collection(como(ALUMNO_SG), 'respuestas')));
+  await puede('el docente lista las respuestas de su colegio y nivel', () => getDocs(query(collection(como(DOCENTE_SG), 'respuestas'), where('school', '==', SG), where('classLevel', '==', 0))));
+  await noPuede('el docente lista las respuestas de OTRO colegio', () => getDocs(query(collection(como(DOCENTE_SG), 'respuestas'), where('school', '==', FARO), where('classLevel', '==', 0))));
+  await noPuede('el docente lee una respuesta de otro colegio', () => getDoc(doc(como(DOCENTE_SG), 'respuestas', idEntrega(ALUMNO_FARO, 1))));
+  await noPuede('el docente pide TODAS las respuestas', () => getDocs(collection(como(DOCENTE_SG), 'respuestas')));
+  await puede('el directivo lee las respuestas de su colegio (igual que las entregas)', () => getDocs(query(collection(como(DIRECTIVO_SG), 'respuestas'), where('school', '==', SG))));
+  await puede('el admin lee todas las respuestas', () => getDocs(collection(como(ADMIN), 'respuestas')));
+  await noPuede('alguien sin sesión lee respuestas', () => getDoc(doc(como(null), 'respuestas', idEntrega(ALUMNO_SG, 1))));
+
+  await puede('el docente corrige una entrega nueva (sin texto adentro)', () => setDoc(doc(como(DOCENTE_SG), 'submissions', idEntrega(ALUMNO_SG, 3)),
+    { grade: 'Muy bien', feedback: 'Bien', correctedBy: DOCENTE_SG, correctedAt: 'x' }, { merge: true }));
+  await noPuede('el docente corrige mandando el texto en una entrega nueva (por eso la app lo saca)', () => setDoc(doc(como(DOCENTE_SG), 'submissions', idEntrega(ALUMNO_SG, 1)),
+    { grade: 'Bien', feedback: 'x', correctedBy: DOCENTE_SG, correctedAt: 'x', responseText: 'nueva' }, { merge: true }));
+  await noPuede('el alumno cambia su texto después de la corrección', () => setDoc(doc(como(ALUMNO_SG), 'respuestas', idEntrega(ALUMNO_SG, 3)), texto({ responseText: 'tarde' })));
+  await noPuede('el alumno borra su respuesta', () => deleteDoc(doc(como(ALUMNO_SG), 'respuestas', idEntrega(ALUMNO_SG, 1))));
+  await noPuede('el docente borra una respuesta', () => deleteDoc(doc(como(DOCENTE_SG), 'respuestas', idEntrega(ALUMNO_SG, 1))));
+  await puede('el admin borra una respuesta', () => deleteDoc(doc(como(ADMIN), 'respuestas', idEntrega(ALUMNO_SG, 1))));
 
   // ── 6. Cola de correos y colecciones que no existen ────────────
   await noPuede('un docente encola un mail', () => setDoc(doc(como(DOCENTE_SG), 'mail', 'm1'), { to: 'x@x.com', message: {} }));

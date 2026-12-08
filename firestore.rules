@@ -215,7 +215,10 @@ service cloud.firestore {
                      // entregas viejas no lo traen.
                      (!('school' in request.resource.data) ||
                       request.resource.data.school == colegioPropio()) &&
-                     request.resource.data.responseText.size() <= 20000);
+                     // El texto ahora va en 'respuestas'. Se sigue aceptando
+                     // adentro de la entrega por las pestañas abiertas con la
+                     // versión anterior del campus.
+                     request.resource.data.get('responseText', '').size() <= 20000);
 
       // El docente corrige SÓLO entregas de sus colegios, y al corregir sólo
       // cambia la nota y la devolución: no puede tocar lo que escribió el alumno.
@@ -228,10 +231,45 @@ service cloud.firestore {
                      resource.data.studentEmail.lower() == emailOf(request.auth) &&
                      !('grade' in resource.data) &&
                      !request.resource.data.diff(resource.data).affectedKeys().hasAny(['grade', 'feedback', 'correctedBy', 'correctedAt']) &&
-                     request.resource.data.responseText.size() <= 20000);
+                     request.resource.data.get('responseText', '').size() <= 20000);
 
       // Borrar entregas es sólo del admin, y pasa al borrar una clase. Antes
       // cualquier directivo podía borrar las entregas de los seis colegios.
+      allow delete: if esAdmin();
+    }
+
+    // ── 4b. Texto de las entregas ───────────────────────────────────
+    //
+    // El texto de cada entrega vive acá, con el MISMO id que la entrega
+    // (src/lib/respuestas.ts). Así los paneles que sólo cuentan entregas no
+    // bajan los textos. Leen los mismos que pueden leer la entrega.
+    match /respuestas/{respuestaId} {
+      allow get, list: if esAdmin() ||
+                          esEquipoDe(resource.data.get('school', '')) ||
+                          (isSignedIn() && resource.data.studentEmail.lower() == emailOf(request.auth));
+
+      // El alumno escribe la suya junto con la entrega (en el mismo lote):
+      // tiene que existir la entrega con ese id, ser suya y no estar corregida.
+      // Corregida, el texto queda fijo, igual que antes.
+      allow create, update: if esAdmin() ||
+                            (isSignedIn() &&
+                             request.resource.data.keys().hasOnly(['studentEmail', 'school', 'classLevel', 'responseText']) &&
+                             request.resource.data.studentEmail.lower() == emailOf(request.auth) &&
+                             (resource == null || resource.data.studentEmail.lower() == emailOf(request.auth)) &&
+                             (!('school' in request.resource.data) ||
+                              request.resource.data.school == colegioPropio()) &&
+                             request.resource.data.classLevel is int &&
+                             request.resource.data.responseText is string &&
+                             request.resource.data.responseText.size() <= 20000 &&
+                             existsAfter(/databases/$(database)/documents/submissions/$(respuestaId)) &&
+                             getAfter(/databases/$(database)/documents/submissions/$(respuestaId)).data.studentEmail.lower() == emailOf(request.auth) &&
+                             // Mismo colegio y nivel que la entrega: si no, el
+                             // docente no encontraría el texto.
+                             request.resource.data.get('school', '') == getAfter(/databases/$(database)/documents/submissions/$(respuestaId)).data.get('school', '') &&
+                             request.resource.data.classLevel == getAfter(/databases/$(database)/documents/submissions/$(respuestaId)).data.classLevel &&
+                             !('grade' in getAfter(/databases/$(database)/documents/submissions/$(respuestaId)).data));
+
+      // Se borra con la entrega, y eso es sólo del admin.
       allow delete: if esAdmin();
     }
 

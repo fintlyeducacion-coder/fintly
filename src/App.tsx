@@ -20,7 +20,7 @@ import StudentDashboard from './components/StudentDashboard';
 import PantallaDeError from './components/PantallaDeError';
 import { perezoso } from './lib/perezoso';
 import { useEnLinea } from './lib/conexion';
-import { fijarRolParaErrores } from './lib/registroErrores';
+import { fijarRolParaErrores, registrarError } from './lib/registroErrores';
 
 // Pantallas que se bajan recién cuando hacen falta: el alumno no descarga
 // los paneles del equipo ni del admin (ver lib/perezoso.ts).
@@ -54,6 +54,8 @@ import {
   where
 } from 'firebase/firestore';
 import { handleFirestoreError, OperationType } from './firestore-errors';
+import { RESPUESTAS, partirEntrega, sinTexto, unirTextos, copiarRespuestas, verificarRespuestas, limpiarTextosViejos } from './lib/respuestas';
+import type { EntregaGuardada, Respuesta } from './lib/respuestas';
 import { syllabusId, assignedId, submissionId, submissionIdExistente, idsHistoricos, entregaEsDeLaClase } from './classKeys';
 import { Clock } from 'lucide-react';
 import { calcularProgresos, construirRecorrido, sePuedeAbrir } from './lib/recorrido';
@@ -421,6 +423,9 @@ export default function App() {
     }
 
     let submissionsQuery;
+    // Sólo el alumno necesita los textos acá (para ver lo que entregó). Admin y
+    // directivo cuentan entregas: no bajan textos (ver lib/respuestas.ts).
+    let respuestasQuery = null;
     if (currentUser.role === 'admin') {
       submissionsQuery = collection(db, 'submissions');
     } else if (esEquipoDeColegio(currentUser.role)) {
@@ -437,14 +442,20 @@ export default function App() {
         collection(db, 'submissions'),
         where('studentEmail', '==', currentUser.email.toLowerCase())
       );
+      respuestasQuery = query(
+        collection(db, RESPUESTAS),
+        where('studentEmail', '==', currentUser.email.toLowerCase())
+      );
     }
 
+    // Entregas y textos llegan por separado; se juntan por id.
+    let entregas: { id: string; data: EntregaGuardada }[] = [];
+    let textos = new Map<string, Respuesta>();
+    const publicar = () => setSubmissions(unirTextos(entregas, textos));
+
     const unsubscribe = onSnapshot(submissionsQuery, (snapshot) => {
-      const loaded: ActivitySubmission[] = [];
-      snapshot.forEach((doc) => {
-        loaded.push(doc.data() as ActivitySubmission);
-      });
-      setSubmissions(loaded);
+      entregas = snapshot.docs.map((d) => ({ id: d.id, data: d.data() as EntregaGuardada }));
+      publicar();
     }, (error) => {
       if (currentUserRef.current?.role !== 'admin' && !esEquipoDeColegio(currentUserRef.current?.role)) {
         console.warn("Ignored collection-level submissions error for non-staff:", error);
@@ -457,7 +468,18 @@ export default function App() {
       handleFirestoreError(error, OperationType.GET, 'submissions');
     });
 
-    return () => unsubscribe();
+    const dejarRespuestas = respuestasQuery
+      ? onSnapshot(respuestasQuery, (snapshot) => {
+          textos = new Map(snapshot.docs.map((d) => [d.id, d.data() as Respuesta]));
+          publicar();
+        }, (error) => {
+          // Sin textos el alumno igual ve qué entregó; se anota y se sigue.
+          console.warn('No se pudieron leer las respuestas del alumno:', error);
+          registrarError(error, 'firestore list respuestas (alumno)');
+        })
+      : () => {};
+
+    return () => { unsubscribe(); dejarRespuestas(); };
   }, [currentUser, authInitialized]);
 
   // --- 3B. ESCUCHAR LOS CURSOS ---
@@ -914,7 +936,14 @@ export default function App() {
 
     try {
       const docId = submissionId(currentUser.email, activeClassItem.level, activeClassItem.module, activeClassItem.week, activeClassItem.course);
-      await setDoc(doc(db, 'submissions', docId), newSubmission);
+      // La entrega (liviana) y su texto (en 'respuestas') van en el MISMO lote:
+      // o se guardan las dos o ninguna. La entrega se guarda entera (sin merge):
+      // si era vieja y tenía el texto adentro, deja de tenerlo.
+      const { liviana, respuesta } = partirEntrega(newSubmission);
+      const lote = writeBatch(db);
+      lote.set(doc(db, 'submissions', docId), liviana);
+      lote.set(doc(db, RESPUESTAS, docId), respuesta);
+      await lote.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'submissions');
       // Propagamos: quien llama TIENE que saber que la entrega no llegó,
@@ -1042,6 +1071,8 @@ export default function App() {
       for (const sub of entregasDeLaClase) {
         const subId = submissionIdExistente(sub.studentEmail, sub.classLevel, sub.classModule, sub.classWeek, sub.classCourse);
         await deleteDoc(doc(db, 'submissions', subId)).catch(() => {});
+        // Su texto, mismo id. Si no existe (entrega vieja), no pasa nada.
+        await deleteDoc(doc(db, RESPUESTAS, subId)).catch(() => {});
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'classes');
@@ -1329,7 +1360,10 @@ export default function App() {
         getDocs(collection(db, 'students')),
       ]);
       clasesSnap.forEach((d) => borrar('classes', d.id));
-      entregasSnap.forEach((d) => borrar('submissions', d.id));
+      entregasSnap.forEach((d) => {
+        borrar('submissions', d.id);
+        borrar(RESPUESTAS, d.id); // su texto, mismo id
+      });
       // Sacar el curso de cada alumno que lo cursaba (en 'users' y en 'students').
       for (const [coleccion, snap] of [['users', usuariosSnap], ['students', alumnosSnap]] as const) {
         snap.forEach((d) => {
@@ -1383,7 +1417,8 @@ export default function App() {
   const handleSaveSubmission = async (submission: ActivitySubmission) => {
     try {
       const docId = submissionIdExistente(submission.studentEmail, submission.classLevel, submission.classModule, submission.classWeek, submission.classCourse);
-      await setDoc(doc(db, 'submissions', docId), submission, { merge: true });
+      // Sin el texto: el docente sólo cambia nota y devolución (ver sinTexto).
+      await setDoc(doc(db, 'submissions', docId), sinTexto(submission), { merge: true });
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'submissions');
       throw error; // el profe tiene que enterarse si la corrección no se guardó
@@ -1614,6 +1649,11 @@ export default function App() {
                   onApproveUser={handleApproveUser}
                   onRenameSchool={handleRenameSchool}
                   onBackfillSubmissionSchools={handleBackfillSubmissionSchools}
+                  mudanzaDeRespuestas={{
+                    onCopiar: () => copiarRespuestas(db),
+                    onVerificar: () => verificarRespuestas(db),
+                    onLimpiar: () => limpiarTextosViejos(db),
+                  }}
                   onDeleteUser={handleDeleteUser}
                 />
                 </Suspense>

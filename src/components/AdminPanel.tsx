@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { ComponentProps, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Plus, BookOpen, Trash2, Users, School, ChevronRight, CheckCircle2, Clock,
@@ -18,6 +18,7 @@ import SelectorNiveles from './SelectorNiveles';
 import SelectorMultiple from './SelectorMultiple';
 import { colegiosDe, esEquipoDeColegio } from '../lib/roles';
 import PublicarClase from './PublicarClase';
+import MudanzaDeRespuestas from './MudanzaDeRespuestas';
 import { COURSES, ASSOCIATED_SCHOOLS, CLASES_POR_MODULO } from '../data';
 import { entregaEsDeLaClase } from '../classKeys';
 import { aInputLocal, fechaConHora, todaviaNo } from '../lib/fechas';
@@ -47,6 +48,8 @@ interface AdminPanelProps {
   onRenameSchool?: (viejo: string, nuevo: string) => Promise<{ clases: number; usuarios: number; alumnos: number }>;
   /** Migración: rellena el colegio en las entregas que se guardaron sin él. */
   onBackfillSubmissionSchools?: () => Promise<{ actualizadas: number; yaTenian: number; sinAlumno: number }>;
+  /** Migración: mudar los textos de las entregas a 'respuestas' (lib/respuestas.ts). */
+  mudanzaDeRespuestas?: ComponentProps<typeof MudanzaDeRespuestas>;
 }
 
 export default function AdminPanel({
@@ -61,6 +64,7 @@ export default function AdminPanel({
   onDeleteUser,
   onRenameSchool,
   onBackfillSubmissionSchools,
+  mudanzaDeRespuestas,
   cursos = [CURSO_FINANZAS],
   onCreateCourse,
   onUpdateCourse,
@@ -1379,6 +1383,9 @@ export default function AdminPanel({
                         )}
                       </div>
                     )}
+
+                    {/* ── Mudanza de los textos de las entregas ── */}
+                    {mudanzaDeRespuestas && <MudanzaDeRespuestas {...mudanzaDeRespuestas} />}
                   </div>
                 </details>
               )}

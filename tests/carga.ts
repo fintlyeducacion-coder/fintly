@@ -16,6 +16,7 @@ import { initializeTestEnvironment, RulesTestEnvironment } from '@firebase/rules
 import {
   collection, doc, getDoc, getDocs, query, where, writeBatch, type Query,
 } from 'firebase/firestore';
+import { copiarRespuestas, limpiarTextosViejos, verificarRespuestas } from '../src/lib/respuestas';
 
 const COLEGIOS = ['SouthGreek', 'Faro Benavidez', 'Colegio Tres', 'Colegio Cuatro', 'Colegio Cinco', 'Colegio Seis'];
 const ALUMNOS_POR_COLEGIO = 120;
@@ -31,7 +32,8 @@ const DIRECTIVO_2 = 'directivo2@carga.test';
 const ADMIN = 'admin@carga.test';
 
 let env: RulesTestEnvironment;
-const como = (email: string) => env.authenticatedContext(email, { email, email_verified: true }).firestore();
+// El tipo que devuelve el emulador es el "compat"; las funciones de la app usan el modular (son compatibles en ejecución).
+const como = (email: string): any => env.authenticatedContext(email, { email, email_verified: true }).firestore();
 
 async function sembrar() {
   await env.clearFirestore();
@@ -91,11 +93,12 @@ async function medir(consultas: Array<Query | ReturnType<typeof doc>>): Promise<
 const fila = (quien: string, m: Medida) =>
   console.log(`  ${quien.padEnd(34)} ${String(m.docs).padStart(6)} docs  ${String(m.kb).padStart(6)} KB  ${String(m.ms).padStart(6)} ms`);
 
-/** Lo mismo que pide App.tsx al entrar, según el rol. */
-function consultasAlumno(db: any, email: string, school: string, level: number) {
+/** Lo mismo que pide App.tsx al entrar, según el rol. Después de la mudanza el alumno también pide sus textos. */
+function consultasAlumno(db: any, email: string, school: string, level: number, conRespuestas = false) {
   return [
     query(collection(db, 'classes'), where('school', '==', school), where('level', '==', level)),
     query(collection(db, 'submissions'), where('studentEmail', '==', email)),
+    ...(conRespuestas ? [query(collection(db, 'respuestas'), where('studentEmail', '==', email))] : []),
     doc(db, 'students', idAlumno(email)),
     doc(db, 'users', email),
     collection(db, 'courses'),
@@ -124,13 +127,14 @@ async function main() {
   // Como pide ahora el panel docente: alumnos y clases del colegio + entregas
   // sólo del nivel que mira (lib/entregasDelNivel.ts).
   const dbDoc = como(DOCENTE);
-  const docenteAhora = await medir([
+  const consultasDocente = (conRespuestas: boolean) => [
     query(collection(dbDoc, 'classes'), where('school', '==', COLEGIOS[0])),
     query(collection(dbDoc, 'students'), where('school', 'in', [COLEGIOS[0]])),
     query(collection(dbDoc, 'submissions'), where('school', '==', COLEGIOS[0]), where('classLevel', '==', 0)),
+    ...(conRespuestas ? [query(collection(dbDoc, 'respuestas'), where('school', '==', COLEGIOS[0]), where('classLevel', '==', 0))] : []),
     collection(dbDoc, 'courses'),
-  ]);
-  fila('Docente AHORA (un nivel)', docenteAhora);
+  ];
+  fila('Docente AHORA (un nivel)', await medir(consultasDocente(false)));
   // Y no puede pedir el mismo nivel de OTRO colegio.
   let ajenoRechazado = false;
   try {
@@ -142,12 +146,35 @@ async function main() {
   if (!ajenoRechazado) process.exitCode = 1;
   fila('Directivo (2 colegios)', await medir(consultasEquipo(como(DIRECTIVO_2), [COLEGIOS[0], COLEGIOS[1]])));
   const dbAdmin = como(ADMIN);
-  fila('Admin (todo)', await medir([collection(dbAdmin, 'classes'), collection(dbAdmin, 'students'), collection(dbAdmin, 'submissions'), collection(dbAdmin, 'users'), collection(dbAdmin, 'courses')]));
+  const consultasAdmin = () => [collection(dbAdmin, 'classes'), collection(dbAdmin, 'students'), collection(dbAdmin, 'submissions'), collection(dbAdmin, 'users'), collection(dbAdmin, 'courses')];
+  fila('Admin (todo)', await medir(consultasAdmin()));
+
+  // ── Mudanza de los textos a 'respuestas', con las funciones del panel admin ──
+  console.log('\nMudanza de textos a "respuestas" (como admin, con reglas):');
+  let t0 = performance.now();
+  const copia = await copiarRespuestas(dbAdmin);
+  console.log(`  1. copiar: ${copia.copiadas} copiadas en ${Math.round((performance.now() - t0) / 1000)} s`);
+  t0 = performance.now();
+  const ver = await verificarRespuestas(dbAdmin);
+  console.log(`  2. verificar: ${ver.copiadas}/${ver.conTexto} idénticas, ${ver.faltan.length} faltan, ${ver.distintas.length} distintas (${Math.round((performance.now() - t0) / 1000)} s)`);
+  t0 = performance.now();
+  const limpieza = await limpiarTextosViejos(dbAdmin);
+  console.log(`  3. limpiar: ${limpieza.limpiadas} limpiadas, ${limpieza.salteadas.length} salteadas en ${Math.round((performance.now() - t0) / 1000)} s`);
+  const final = await verificarRespuestas(dbAdmin);
+  const mudanzaOk = ver.faltan.length === 0 && ver.distintas.length === 0 && limpieza.salteadas.length === 0 && final.conTexto === 0 && final.sinTextoEnNingunLado.length === 0;
+  console.log(`  ${mudanzaOk ? 'mudanza completa ✓' : 'MUDANZA INCOMPLETA ✗'}`);
+  if (!mudanzaOk) process.exitCode = 1;
+
+  console.log('\nDespués de la mudanza:');
+  fila('Alumno (con sus textos)', await medir(consultasAlumno(como(emailAlumno(0, 5)), emailAlumno(0, 5), COLEGIOS[0], 5 % NIVELES, true)));
+  fila('Docente (un nivel, con textos)', await medir(consultasDocente(true)));
+  fila('Directivo (2 colegios)', await medir(consultasEquipo(como(DIRECTIVO_2), [COLEGIOS[0], COLEGIOS[1]])));
+  fila('Admin (todo)', await medir(consultasAdmin()));
 
   console.log('\n120 alumnos entrando a la vez (un curso entero de un colegio):');
   const t = performance.now();
   const resultados = await Promise.allSettled(
-    Array.from({ length: 120 }, (_, i) => medir(consultasAlumno(como(emailAlumno(1, i)), emailAlumno(1, i), COLEGIOS[1], i % NIVELES))),
+    Array.from({ length: 120 }, (_, i) => medir(consultasAlumno(como(emailAlumno(1, i)), emailAlumno(1, i), COLEGIOS[1], i % NIVELES, true))),
   );
   const fallidos = resultados.filter((r) => r.status === 'rejected');
   const ok = resultados.filter((r): r is PromiseFulfilledResult<Medida> => r.status === 'fulfilled').map((r) => r.value);

@@ -29,6 +29,8 @@ import { nivelesConActividad, seguimientoDelNivel } from '../src/lib/seguimiento
 import { assignedId, entregaEsDeLaClase, submissionId, submissionIdExistente, syllabusId } from '../src/classKeys';
 import { CLAVE_RECARGA, cargarConRecarga } from '../src/lib/perezoso';
 import { sinDatosPersonales } from '../src/lib/privacidad';
+import { compararTodo, partirEntrega, sinTexto, textoDeEntrega, unirTextos } from '../src/lib/respuestas';
+import type { EntregaGuardada, Respuesta } from '../src/lib/respuestas';
 
 let pasaron = 0;
 const fallas: string[] = [];
@@ -820,6 +822,70 @@ prueba('privacidad: saca correos y los IDs armados con un correo', () => {
 prueba('privacidad: un mensaje sin datos personales queda igual', () => {
   const m = 'TypeError: Cannot read properties of undefined (reading \'level\')';
   assert.equal(sinDatosPersonales(m), m);
+});
+
+// ── Texto de las entregas aparte (lib/respuestas) ───────────────
+const entregaBase: ActivitySubmission = {
+  classLevel: 0, classModule: 1, classWeek: 2, studentEmail: 'ana@x.com', school: 'SouthGreek',
+  responseText: 'mi texto', submittedAt: '2026-12-01T10:00:00Z',
+};
+const liviana = (extra: Partial<EntregaGuardada> = {}): EntregaGuardada => ({ ...sinTexto(entregaBase), ...extra });
+
+prueba('respuestas: partir una entrega deja el texto sólo en la respuesta', () => {
+  const { liviana: l, respuesta } = partirEntrega(entregaBase);
+  assert.equal('responseText' in l, false);
+  assert.deepEqual(respuesta, { studentEmail: 'ana@x.com', classLevel: 0, responseText: 'mi texto', school: 'SouthGreek' });
+});
+prueba('respuestas: sin colegio, la respuesta tampoco lleva colegio (las reglas lo comparan)', () => {
+  const { respuesta } = partirEntrega({ ...entregaBase, school: undefined });
+  assert.equal('school' in respuesta, false);
+});
+prueba('respuestas: la corrección nunca manda el texto', () => {
+  const c = sinTexto({ ...entregaBase, grade: 'Bien' as const });
+  assert.equal('responseText' in c, false);
+  assert.equal(c.grade, 'Bien');
+});
+prueba('respuestas: el texto de la entrega (versión vieja) manda sobre el de respuestas', () => {
+  assert.equal(textoDeEntrega(liviana({ responseText: 'nuevo desde pestaña vieja' }), { responseText: 'viejo' }), 'nuevo desde pestaña vieja');
+  assert.equal(textoDeEntrega(liviana(), { responseText: 'de respuestas' }), 'de respuestas');
+  assert.equal(textoDeEntrega(liviana(), undefined), '');
+  assert.equal(textoDeEntrega(liviana({ responseText: '' }), { responseText: 'x' }), '', 'un texto vacío adentro también manda');
+});
+prueba('respuestas: unir junta por id y no mezcla entregas', () => {
+  const unidas = unirTextos(
+    [{ id: 'a', data: liviana() }, { id: 'b', data: liviana({ classWeek: 3 }) }],
+    new Map([['b', { responseText: 'texto de b' }], ['c', { responseText: 'huérfano' }]]),
+  );
+  assert.equal(unidas.length, 2);
+  assert.equal(unidas[0].responseText, '');
+  assert.equal(unidas[1].responseText, 'texto de b');
+  assert.equal(unidas[1].classWeek, 3);
+});
+prueba('respuestas: la verificación detecta faltantes, diferencias y lo ya copiado', () => {
+  const r = (extra: Partial<Respuesta> = {}): Respuesta => ({ studentEmail: 'ana@x.com', classLevel: 0, responseText: 'mi texto', school: 'SouthGreek', ...extra });
+  const entregas = new Map<string, EntregaGuardada>([
+    ['ok', { ...entregaBase }],
+    ['falta', { ...entregaBase }],
+    ['otroTexto', { ...entregaBase }],
+    ['otroColegio', { ...entregaBase }],
+    ['otroNivel', { ...entregaBase }],
+    ['yaLimpia', liviana()],
+    ['sinNada', liviana()],
+  ]);
+  const respuestas = new Map<string, Respuesta>([
+    ['ok', r()],
+    ['otroTexto', r({ responseText: 'mi texto ' })],
+    ['otroColegio', r({ school: 'Faro' })],
+    ['otroNivel', r({ classLevel: 1 })],
+    ['yaLimpia', r()],
+  ]);
+  const inf = compararTodo(entregas, respuestas);
+  assert.equal(inf.entregas, 7);
+  assert.equal(inf.conTexto, 5);
+  assert.equal(inf.copiadas, 1);
+  assert.deepEqual(inf.faltan, ['falta']);
+  assert.deepEqual(inf.distintas, ['otroTexto', 'otroColegio', 'otroNivel']);
+  assert.deepEqual(inf.sinTextoEnNingunLado, ['sinNada']);
 });
 
 // ── Resultado ───────────────────────────────────────────────────

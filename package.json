@@ -10,7 +10,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test": "tsx tests/run.ts",
-    "test:reglas": "firebase emulators:exec --only firestore --project demo-fintly \"tsx tests/reglas.ts\"",
+    "test:reglas": "firebase emulators:exec --only firestore --project demo-fintly \"tsx tests/reglas.ts && tsx tests/mudanza.ts\"",
     "test:carga": "firebase emulators:exec --only firestore --project demo-fintly \"tsx tests/carga.ts\""
   },
   "dependencies": {
