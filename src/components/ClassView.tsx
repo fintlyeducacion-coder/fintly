@@ -11,6 +11,7 @@ import HtmlInteractivo from './HtmlInteractivo';
 import { entregaEsDeLaClase } from '../classKeys';
 import { normalizarNota, PERMITIR_ENTREGA_TARDIA } from '../data';
 import { urlDeEmbed, urlDeYoutube } from '../lib/embeds';
+import { useEnLinea } from '../lib/conexion';
 
 /* ── Confetti ─────────────────────────────────────────────────── */
 const PARTICLES = ['🎉', '🌟', '💸', '🚀', '🔥', '👏', '🧠', '💼'];
@@ -91,6 +92,7 @@ export default function ClassView({ user, curso, classItem, submissions, onBack,
   const [response,      setResponse]      = useState('');
   const [justSubmitted, setJustSubmitted] = useState(false);
   const [enviando,      setEnviando]      = useState(false);
+  const enLinea = useEnLinea();
   const MAX_CARACTERES = 20000; // mismo tope que la regla de Firestore
   const [errorEnvio,    setErrorEnvio]    = useState<string | null>(null);
   const [draftBanner,   setDraftBanner]   = useState(false);
@@ -427,6 +429,12 @@ export default function ClassView({ user, curso, classItem, submissions, onBack,
                           {errorEnvio}
                         </p>
                       </div>
+                    )}
+
+                    {enviando && !enLinea && (
+                      <p role="status" className="text-[12px] leading-relaxed text-amber-300 light:text-amber-700">
+                        Sin internet: tu entrega se manda sola cuando vuelva la conexión. No cierres esta página; tu texto quedó guardado.
+                      </p>
                     )}
 
                     <div className="flex flex-col-reverse sm:flex-row sm:justify-between sm:items-center gap-3">

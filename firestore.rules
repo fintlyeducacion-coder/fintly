@@ -246,5 +246,24 @@ service cloud.firestore {
       allow create: if esAdmin();
       allow update, delete: if false;
     }
+
+    // ── 6. Registro de errores ──────────────────────────────────────
+    //
+    // La app anota acá lo que falla en el navegador de alumnos y docentes
+    // (src/lib/registroErrores.ts). Cualquiera con sesión puede AGREGAR uno,
+    // con campos y tamaños fijos (no sirve para guardar otra cosa). Nadie lo
+    // modifica; sólo el admin lo lee y lo borra.
+    match /errores/{errorId} {
+      allow read, delete: if esAdmin();
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['mensaje', 'donde', 'rol', 'version', 'navegador', 'cuando'])
+        && request.resource.data.mensaje is string && request.resource.data.mensaje.size() <= 1000
+        && request.resource.data.donde is string && request.resource.data.donde.size() <= 200
+        && request.resource.data.rol is string && request.resource.data.rol.size() <= 20
+        && request.resource.data.version is string && request.resource.data.version.size() <= 40
+        && request.resource.data.navegador is string && request.resource.data.navegador.size() <= 300
+        && request.resource.data.cuando == request.time;
+      allow update: if false;
+    }
   }
 }

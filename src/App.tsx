@@ -4,7 +4,7 @@
  * Totalmente integrado con Firebase Auth y Firestore Database para persistencia y seguridad
  */
 
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, Suspense } from 'react';
 import { flushSync } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { ASSOCIATED_SCHOOLS, SIN_ASIGNAR, COLEGIO_INTERNO } from './data';
@@ -17,10 +17,26 @@ import Background from './components/Background';
 import Login from './components/Login';
 import Navbar from './components/Navbar';
 import StudentDashboard from './components/StudentDashboard';
-import ClassView from './components/ClassView';
-import PanelDirectivo from './components/PanelDirectivo';
-import PanelDocente from './components/PanelDocente';
-import AdminPanel from './components/AdminPanel';
+import PantallaDeError from './components/PantallaDeError';
+import { perezoso } from './lib/perezoso';
+import { useEnLinea } from './lib/conexion';
+import { fijarRolParaErrores } from './lib/registroErrores';
+
+// Pantallas que se bajan recién cuando hacen falta: el alumno no descarga
+// los paneles del equipo ni del admin (ver lib/perezoso.ts).
+const ClassView = perezoso(() => import('./components/ClassView'));
+const PanelDirectivo = perezoso(() => import('./components/PanelDirectivo'));
+const PanelDocente = perezoso(() => import('./components/PanelDocente'));
+const AdminPanel = perezoso(() => import('./components/AdminPanel'));
+
+const CARGANDO_PANTALLA = (
+  <div className="flex items-center justify-center min-h-[60vh]">
+    <span className="relative w-8 h-8" role="status" aria-label="Cargando">
+      <span className="absolute inset-0 rounded-full border-2 border-violet-500/15" />
+      <span className="absolute inset-0 rounded-full border-2 border-transparent border-t-violet-400 animate-spin-slow" />
+    </span>
+  </div>
+);
 
 // Integración de Firebase
 import { db, auth, googleProvider, signInWithPopup, signInWithRedirect, getRedirectResult } from './firebase';
@@ -73,6 +89,7 @@ export default function App() {
   const currentUserRef = useRef<User | null>(null);
   useEffect(() => {
     currentUserRef.current = currentUser;
+    fijarRolParaErrores(currentUser?.role);
   }, [currentUser]);
 
   const [currentView, setCurrentView] = useState<'login' | 'dashboard' | 'classview' | 'progress' | 'admin' | 'pausado'>(() => {
@@ -88,6 +105,7 @@ export default function App() {
   const [authError, setAuthError] = useState<string>('');
   
   // Estado del tema: modo claro u oscuro (por defecto siempre 'dark' en el primer ingreso)
+  const enLinea = useEnLinea();
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const initialized = localStorage.getItem('fc_theme_init_dark_v3');
     if (!initialized) {
@@ -391,6 +409,13 @@ export default function App() {
   // --- 4. ESCUCHAR SUBMISSIONS REAL-TIME (SEGÚN ROL) ---
   useEffect(() => {
     if (!currentUser || !authInitialized) {
+      setSubmissions([]);
+      return;
+    }
+
+    // El docente no baja todo: su panel pide sólo las entregas del colegio y
+    // nivel que está mirando (lib/entregasDelNivel.ts).
+    if (currentUser.role === 'docente') {
       setSubmissions([]);
       return;
     }
@@ -1393,6 +1418,15 @@ export default function App() {
           />
         )}
 
+        {!enLinea && (
+          <div
+            role="status"
+            className="sticky top-0 z-40 mx-auto mt-2 w-fit max-w-[92vw] rounded-full border border-amber-500/30 bg-amber-500/15 light:bg-amber-50 px-4 py-1.5 text-center text-xs font-medium text-amber-200 light:text-amber-800 backdrop-blur"
+          >
+            Sin conexión a internet. Lo que escribas queda guardado en este dispositivo.
+          </div>
+        )}
+
         {/* Pantallas del Campus Virtual con transiciones finas de animador */}
         <main className="flex-1 w-full">
           {/*
@@ -1416,6 +1450,7 @@ export default function App() {
               </span>
             </div>
           ) : (
+          <PantallaDeError>
           <AnimatePresence mode="wait">
             {currentView === 'login' && (
               <motion.div
@@ -1455,6 +1490,7 @@ export default function App() {
                 exit={{ opacity: 0, scale: 0.99 }}
                 transition={{ duration: 0.35 }}
               >
+                <Suspense fallback={CARGANDO_PANTALLA}>
                 <ClassView
                   user={currentUser}
                   curso={cursos.find((c) => c.id === cursoDe(activeClassItem))}
@@ -1467,6 +1503,7 @@ export default function App() {
                   vistaPrevia={currentUser.role !== 'alumno'}
                   textoVolver={currentUser.role === 'alumno' ? undefined : 'Volver a mi panel'}
                 />
+                </Suspense>
               </motion.div>
             )}
 
@@ -1530,11 +1567,11 @@ export default function App() {
                 transition={{ duration: 0.4 }}
               >
                 {/* Docente: seguimiento y corrección. Directivo: métricas generales, sin corregir. */}
+                <Suspense fallback={CARGANDO_PANTALLA}>
                 {currentUser.role === 'docente' ? (
                   <PanelDocente
                     students={studentsByState}
                     cursos={cursos}
-                    submissions={submissions}
                     classes={classes}
                     user={currentUser}
                     onSaveSubmission={handleSaveSubmission}
@@ -1548,6 +1585,7 @@ export default function App() {
                     user={currentUser}
                   />
                 )}
+                </Suspense>
               </motion.div>
             )}
 
@@ -1559,6 +1597,7 @@ export default function App() {
                 exit={{ opacity: 0, y: -15 }}
                 transition={{ duration: 0.4 }}
               >
+                <Suspense fallback={CARGANDO_PANTALLA}>
                 <AdminPanel
                   classes={classes}
                   students={studentsConProgreso}
@@ -1577,9 +1616,11 @@ export default function App() {
                   onBackfillSubmissionSchools={handleBackfillSubmissionSchools}
                   onDeleteUser={handleDeleteUser}
                 />
+                </Suspense>
               </motion.div>
             )}
           </AnimatePresence>
+          </PantallaDeError>
           )}
         </main>
       </div>

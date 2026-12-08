@@ -1,3 +1,5 @@
+import { registrarError } from './lib/registroErrores';
+
 export enum OperationType {
   CREATE = 'CREATE',
   READ = 'READ',
@@ -12,4 +14,5 @@ export function handleFirestoreError(error: unknown, operation: OperationType, p
   const errObj = error as Record<string, any>;
   const msg = errObj?.message || String(error);
   console.error(`Firestore Error [${operation}] at "${path}":`, msg, error);
+  registrarError(error, `firestore ${operation} ${path}`);
 }

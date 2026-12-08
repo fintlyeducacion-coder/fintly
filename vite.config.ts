@@ -6,6 +6,26 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss()],
+    // Versión publicada (para el registro de errores): el commit en GitHub.
+    define: {
+      __VERSION__: JSON.stringify((process.env.GITHUB_SHA ?? 'local').slice(0, 7)),
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          // Las librerías van en archivos propios: casi nunca cambian, así que
+          // después de cada publicación el navegador las sigue teniendo guardadas
+          // y sólo baja nuestro código (que es lo que cambia).
+          manualChunks(id: string) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('@firebase') || id.includes('/firebase/')) return 'firebase';
+            if (id.includes('/react-dom/') || id.includes('/react/') || id.includes('/scheduler/')) return 'react';
+            if (id.includes('/motion') || id.includes('/framer-motion/')) return 'motion';
+            return undefined;
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

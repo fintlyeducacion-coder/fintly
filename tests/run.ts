@@ -27,6 +27,8 @@ import { alcanceDeCurso, etiquetaNivel, idDeCurso, inscripcionesDe, listaDeCurso
 import { esMazo, extraerHtmlDeArtifact, prepararMazo, prepararParaMostrar, problemaDelHtml, LIMITE_HTML_BYTES } from '../src/lib/htmlClase';
 import { nivelesConActividad, seguimientoDelNivel } from '../src/lib/seguimiento';
 import { assignedId, entregaEsDeLaClase, submissionId, submissionIdExistente, syllabusId } from '../src/classKeys';
+import { CLAVE_RECARGA, cargarConRecarga } from '../src/lib/perezoso';
+import { sinDatosPersonales } from '../src/lib/privacidad';
 
 let pasaron = 0;
 const fallas: string[] = [];
@@ -752,6 +754,72 @@ prueba('métricas generales: suman todos los cursos y cuentan a cada alumno una 
   assert.equal(g.avance, 67, '(100 + 50 + 50) / 3');
   assert.equal(g.nota.valor, 3, '(4 + 2) / 2');
   assert.deepEqual(g.porCurso.map((c) => [c.curso, c.metricas.alumnos, c.sinCorregir]), [['finanzas', 1, 0], ['ia', 2, 1]], 'un curso sin alumnos no aparece');
+});
+
+// ── Carga diferida a prueba de publicaciones (lib/perezoso) ─────
+// Asincrónicas: se esperan antes de mostrar el resultado.
+async function pruebaAsync(nombre: string, fn: () => Promise<void>) {
+  try {
+    await fn();
+    pasaron++;
+  } catch (e) {
+    fallas.push(`✗ ${nombre}\n    ${(e as Error).message.split('\n').join('\n    ')}`);
+  }
+}
+function entornoFalso() {
+  const datos = new Map<string, string>();
+  const e = {
+    recargas: 0,
+    almacen: {
+      getItem: (k: string) => datos.get(k) ?? null,
+      setItem: (k: string, v: string) => void datos.set(k, v),
+      removeItem: (k: string) => void datos.delete(k),
+    },
+    recargar: () => void e.recargas++,
+  };
+  return e;
+}
+const tardeONunca = <T,>(p: Promise<T>) =>
+  Promise.race([p.then(() => 'resolvio'), new Promise((r) => setTimeout(() => r('colgada'), 20))]);
+
+await pruebaAsync('perezoso: si el pedazo carga, lo devuelve y no recarga', async () => {
+  const e = entornoFalso();
+  const m = await cargarConRecarga(async () => ({ default: 'X' }), e);
+  assert.equal(m.default, 'X');
+  assert.equal(e.recargas, 0);
+});
+await pruebaAsync('perezoso: si falta el pedazo (versión vieja), recarga UNA vez y espera', async () => {
+  const e = entornoFalso();
+  const r = await tardeONunca(cargarConRecarga(() => Promise.reject(new Error('404')), e));
+  assert.equal(r, 'colgada', 'mientras recarga no debe mostrar error');
+  assert.equal(e.recargas, 1);
+});
+await pruebaAsync('perezoso: si después de recargar sigue fallando, muestra el error (sin bucle)', async () => {
+  const e = entornoFalso();
+  e.almacen.setItem(CLAVE_RECARGA, '1');
+  await assert.rejects(cargarConRecarga(() => Promise.reject(new Error('sin internet')), e), /sin internet/);
+  assert.equal(e.recargas, 0);
+});
+await pruebaAsync('perezoso: una carga buena borra la marca, así una publicación futura puede volver a recargar', async () => {
+  const e = entornoFalso();
+  e.almacen.setItem(CLAVE_RECARGA, '1');
+  await cargarConRecarga(async () => ({ default: 'X' }), e);
+  assert.equal(e.almacen.getItem(CLAVE_RECARGA), null);
+});
+
+// ── Registro de errores sin datos personales (lib/privacidad) ───
+prueba('privacidad: saca correos y los IDs armados con un correo', () => {
+  const t = sinDatosPersonales(
+    'Missing permissions at submissions/ana.perez_gmail.com_l0_m1_w2 for ana.perez@gmail.com and juan_colegio.edu.ar_l1',
+  );
+  assert.ok(!t.includes('ana'), t);
+  assert.ok(!t.includes('juan'), t);
+  assert.ok(!t.includes('@'), t);
+  assert.ok(t.startsWith('Missing permissions at submissions/'), t);
+});
+prueba('privacidad: un mensaje sin datos personales queda igual', () => {
+  const m = 'TypeError: Cannot read properties of undefined (reading \'level\')';
+  assert.equal(sinDatosPersonales(m), m);
 });
 
 // ── Resultado ───────────────────────────────────────────────────

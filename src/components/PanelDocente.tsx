@@ -21,11 +21,11 @@ import { fechaConHora, fechaCorta } from '../lib/fechas';
 import { Celda, EstadoCelda, FilaClase, nivelesConActividad, seguimientoDelNivel } from '../lib/seguimiento';
 import ClassView from './ClassView';
 import SelectorColegio from './SelectorColegio';
+import { useEntregasDelNivel } from '../lib/entregasDelNivel';
 
 interface Props {
   students: Student[];
   cursos?: Curso[];
-  submissions: ActivitySubmission[];
   classes: ClassItem[];
   user: User;
   onSaveSubmission?: (sub: ActivitySubmission) => void | Promise<void>;
@@ -274,7 +274,7 @@ function Correccion({ entrega, alumno, clase, user, onGuardar, onCerrar, onVerCl
 }
 
 /* ── Panel ─────────────────────────────────────────────────────── */
-export default function PanelDocente({ students, cursos = [CURSO_FINANZAS], submissions, classes, user, onSaveSubmission }: Props) {
+export default function PanelDocente({ students, cursos = [CURSO_FINANZAS], classes, user, onSaveSubmission }: Props) {
   const misColegios = colegiosDe(user).filter((c) => ASSOCIATED_SCHOOLS.includes(c));
   const claveColegios = misColegios.join('|');
   const [colegio, setColegio] = useState<string>(misColegios[0] ?? '');
@@ -299,6 +299,9 @@ export default function PanelDocente({ students, cursos = [CURSO_FINANZAS], subm
   useEffect(() => {
     setNivel((n) => (n !== null && niveles.includes(n) ? n : niveles[0] ?? null));
   }, [niveles.join('|')]);
+
+  // Sólo las entregas del colegio y nivel que se está mirando (ver lib/entregasDelNivel).
+  const { entregas: submissions, cargando: cargandoEntregas, error: errorEntregas } = useEntregasDelNivel(colegio, nivel);
 
   const [pestana, setPestana] = useState<'clases' | 'alumnos' | 'corregir'>('clases');
   const [verCorregidas, setVerCorregidas] = useState(false);
@@ -407,7 +410,18 @@ export default function PanelDocente({ students, cursos = [CURSO_FINANZAS], subm
         </div>
       </div>
 
-      {!seg ? (
+      {errorEntregas ? (
+        <div className={`${PANEL} p-8 text-center`} role="alert">
+          <p className="text-[14px] font-semibold text-white light:text-slate-900">{errorEntregas}</p>
+        </div>
+      ) : cargandoEntregas ? (
+        <div className="flex items-center justify-center py-16" role="status" aria-label="Cargando entregas">
+          <span className="relative w-8 h-8">
+            <span className="absolute inset-0 rounded-full border-2 border-violet-500/15" />
+            <span className="absolute inset-0 rounded-full border-2 border-transparent border-t-violet-400 animate-spin-slow" />
+          </span>
+        </div>
+      ) : !seg ? (
         <div className={`${PANEL} p-8 text-center`}>
           <p className="text-[14px] font-semibold text-white light:text-slate-900">{cursosDelColegio.length === 0 ? `Todavía no hay cursos en ${colegio}` : `Todavía no hay nada de ${infoCurso.name} en ${colegio}`}</p>
           <p className="text-[12px] text-slate-400 light:text-slate-600 mt-1">Cuando el equipo de Fintly publique clases o asigne alumnos, los vas a ver acá.</p>

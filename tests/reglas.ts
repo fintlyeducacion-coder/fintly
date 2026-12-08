@@ -16,7 +16,7 @@ import {
   RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where,
+  addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where,
 } from 'firebase/firestore';
 
 // ── Personas de prueba ───────────────────────────────────────────
@@ -208,6 +208,24 @@ async function main() {
   await noPuede('un alumno lee la cola de mails', () => getDocs(collection(como(ALUMNO_SG), 'mail')));
   await noPuede('alguien escribe en una colección inventada', () => setDoc(doc(como(ALUMNO_SG), 'cualquiera', 'x'), { a: 1 }));
   await noPuede('alguien sin sesión lee entregas', () => getDoc(doc(como(null), 'submissions', idEntrega(ALUMNO_SG, 1))));
+
+  // ── 7. Registro de errores ─────────────────────────────────────
+  const error = (extra: Record<string, unknown> = {}) => ({
+    mensaje: 'TypeError: x', donde: 'pantalla', rol: 'alumno', version: 'abc1234', navegador: 'Chrome', cuando: serverTimestamp(), ...extra,
+  });
+  await puede('un alumno anota un error', () => addDoc(collection(como(ALUMNO_SG), 'errores'), error()));
+  await puede('un docente anota un error', () => addDoc(collection(como(DOCENTE_SG), 'errores'), error({ rol: 'docente' })));
+  await noPuede('alguien sin sesión anota un error', () => addDoc(collection(como(null), 'errores'), error()));
+  await noPuede('un error con un campo de más (para guardar otra cosa)', () => addDoc(collection(como(ALUMNO_SG), 'errores'), error({ extra: 'x' })));
+  await noPuede('un error con un mensaje enorme', () => addDoc(collection(como(ALUMNO_SG), 'errores'), error({ mensaje: 'x'.repeat(1001) })));
+  await noPuede('un error con fecha inventada', () => addDoc(collection(como(ALUMNO_SG), 'errores'), error({ cuando: new Date('2020-01-01') })));
+  await noPuede('un alumno lee los errores', () => getDocs(collection(como(ALUMNO_SG), 'errores')));
+  await noPuede('un docente lee los errores', () => getDocs(collection(como(DOCENTE_SG), 'errores')));
+  await puede('el admin lee los errores', () => getDocs(collection(como(ADMIN), 'errores')));
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'errores', 'e1'), { mensaje: 'x' }));
+  await noPuede('un alumno modifica un error', () => setDoc(doc(como(ALUMNO_SG), 'errores', 'e1'), { mensaje: 'y' }, { merge: true }));
+  await noPuede('un alumno borra un error', () => deleteDoc(doc(como(ALUMNO_SG), 'errores', 'e1')));
+  await puede('el admin borra un error', () => deleteDoc(doc(como(ADMIN), 'errores', 'e1')));
 
   await env.cleanup();
 
