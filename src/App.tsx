@@ -54,7 +54,7 @@ import {
   where
 } from 'firebase/firestore';
 import { handleFirestoreError, OperationType } from './firestore-errors';
-import { RESPUESTAS, partirEntrega, sinTexto, unirTextos, copiarRespuestas, verificarRespuestas, limpiarTextosViejos } from './lib/respuestas';
+import { RESPUESTAS, partirEntrega, sinTexto, unirTextos, copiarRespuestas, verificarRespuestas, limpiarTextosViejos, renombrarColegioEnEntregas } from './lib/respuestas';
 import type { EntregaGuardada, Respuesta } from './lib/respuestas';
 import { syllabusId, assignedId, submissionId, submissionIdExistente, idsHistoricos, entregaEsDeLaClase } from './classKeys';
 import { Clock } from 'lucide-react';
@@ -1147,11 +1147,12 @@ export default function App() {
    * Esta función hace la migración completa:
    *   1. Crea cada clase publicada con el ID nuevo y borra la vieja
    *   2. Actualiza el campo school en users y en students
+   *   3. Y en las entregas y sus textos (submissions y respuestas)
    *
    * Devuelve un resumen de lo que tocó, para poder mostrarlo.
    */
   const handleRenameSchool = async (nombreViejo: string, nombreNuevo: string) => {
-    const resumen = { clases: 0, usuarios: 0, alumnos: 0 };
+    const resumen = { clases: 0, usuarios: 0, alumnos: 0, entregas: 0, textos: 0 };
 
     // 1. Clases publicadas a ese colegio
     const clasesSnap = await getDocs(collection(db, 'classes'));
@@ -1193,6 +1194,9 @@ export default function App() {
       await setDoc(doc(db, 'students', d.id), { school: nombreNuevo }, { merge: true });
       resumen.alumnos++;
     }
+
+    // 4. Entregas y sus textos (si no, el docente deja de verlas).
+    Object.assign(resumen, await renombrarColegioEnEntregas(db, nombreViejo, nombreNuevo));
 
     console.log('Colegio renombrado:', nombreViejo, '->', nombreNuevo, resumen);
     return resumen;

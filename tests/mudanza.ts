@@ -9,9 +9,9 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { initializeTestEnvironment, RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { collection, doc, getDoc, getDocs, query, setDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, setDoc, where, writeBatch } from 'firebase/firestore';
 import {
-  copiarRespuestas, limpiarTextosViejos, unirTextos, verificarRespuestas,
+  copiarRespuestas, limpiarTextosViejos, renombrarColegioEnEntregas, unirTextos, verificarRespuestas,
 } from '../src/lib/respuestas';
 import type { EntregaGuardada, Respuesta } from '../src/lib/respuestas';
 
@@ -180,6 +180,48 @@ async function main() {
 
   await paso('un alumno no puede correr la mudanza', async () => {
     await assert.rejects(() => copiarRespuestas(como(ALUMNO)));
+  });
+
+  // ── Renombrar el colegio también mueve entregas y textos ──
+  const NUEVO = 'SouthGreek School';
+  const DOCENTE_NUEVO = 'docente.nuevo@fintly.test';
+
+  await paso('un docente no puede renombrar el colegio en las entregas', async () => {
+    await assert.rejects(() => renombrarColegioEnEntregas(como(DOCENTE), SG, NUEVO));
+  });
+
+  await paso('renombrar cambia el colegio en las 5 entregas y los 5 textos que lo tenían', async () => {
+    const r = await renombrarColegioEnEntregas(admin, SG, NUEVO);
+    assert.deepEqual(r, { entregas: 5, textos: 5 });
+    const corregida = (await getDoc(doc(admin, 'submissions', idDe(2)))).data()!;
+    assert.equal(corregida.school, NUEVO);
+    assert.equal(corregida.grade, 'Bien', 'la nota sigue');
+    assert.equal(((await getDoc(doc(admin, 'respuestas', idDe(3)))).data() as Respuesta).responseText, ORIGINALES[idDe(3)], 'el texto sigue');
+  });
+
+  await paso('repetir el renombrado no encuentra nada', async () => {
+    assert.deepEqual(await renombrarColegioEnEntregas(admin, SG, NUEVO), { entregas: 0, textos: 0 });
+  });
+
+  await paso('un docente del colegio renombrado ve entregas y textos; el del nombre viejo ya no', async () => {
+    await sinReglas((db) => setDoc(doc(db, 'users', DOCENTE_NUEVO), { email: DOCENTE_NUEVO, role: 'docente', school: NUEVO, colegios: [NUEVO] }));
+    const leer = async (email: string, colegio: string) => {
+      const db = como(email);
+      const filtro = (c: string) => query(collection(db, c), where('school', '==', colegio), where('classLevel', '==', 0));
+      const [e, r] = await Promise.all([getDocs(filtro('submissions')), getDocs(filtro('respuestas'))]);
+      return { entregas: e.size, textos: r.size };
+    };
+    assert.deepEqual(await leer(DOCENTE_NUEVO, NUEVO), { entregas: 5, textos: 5 });
+    assert.deepEqual(await leer(DOCENTE, SG), { entregas: 0, textos: 0 });
+  });
+
+  await paso('el alumno (con el colegio nuevo) puede volver a entregar una no corregida', async () => {
+    await sinReglas((db) => setDoc(doc(db, 'users', ALUMNO), { school: NUEVO }, { merge: true }));
+    const db = como(ALUMNO);
+    const lote = writeBatch(db);
+    lote.set(doc(db, 'submissions', idDe(1)), { classLevel: 0, classModule: 1, classWeek: 1, studentEmail: ALUMNO, school: NUEVO, submittedAt: 'y' });
+    lote.set(doc(db, 'respuestas', idDe(1)), { studentEmail: ALUMNO, school: NUEVO, classLevel: 0, responseText: 'otra vez' });
+    await lote.commit();
   });
 
   await env.cleanup();

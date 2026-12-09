@@ -45,7 +45,7 @@ interface AdminPanelProps {
   alcanceDeBorradoDeCurso?: (id: string) => { plantillas: number; publicadas: number; entregas: number; alumnos: number };
   onDeleteUser?: (email: string) => void | Promise<void>;
   /** Migración: renombra un colegio en clases, usuarios y alumnos. */
-  onRenameSchool?: (viejo: string, nuevo: string) => Promise<{ clases: number; usuarios: number; alumnos: number }>;
+  onRenameSchool?: (viejo: string, nuevo: string) => Promise<{ clases: number; usuarios: number; alumnos: number; entregas: number; textos: number }>;
   /** Migración: rellena el colegio en las entregas que se guardaron sin él. */
   onBackfillSubmissionSchools?: () => Promise<{ actualizadas: number; yaTenian: number; sinAlumno: number }>;
   /** Migración: mudar los textos de las entregas a 'respuestas' (lib/respuestas.ts). */
@@ -196,7 +196,7 @@ export default function AdminPanel({
     try {
       const r = await onRenameSchool(migrarDe.trim(), migrarA.trim());
       setResultadoMigracion(
-        `Listo: ${r.clases} clase(s), ${r.usuarios} usuario(s) y ${r.alumnos} alumno(s) actualizados.`
+        `Listo: ${r.clases} clase(s), ${r.usuarios} usuario(s), ${r.alumnos} alumno(s), ${r.entregas} entrega(s) y ${r.textos} texto(s) actualizados.`
       );
       setMigrarDe('');
       setMigrarA('');
@@ -1288,8 +1288,8 @@ export default function AdminPanel({
                   <div className="px-4 pb-4 space-y-3 border-t border-white/5 light:border-neutral-200 pt-3">
                     <p className="text-[11px] text-gray-500 leading-relaxed max-w-2xl">
                       El nombre del colegio vincula las clases con los alumnos. Esta herramienta
-                      lo renombra en las clases publicadas, en los usuarios y en los alumnos, todo
-                      junto. La lista de la izquierda muestra los nombres tal como figuran hoy en
+                      lo renombra en las clases publicadas, en los usuarios, en los alumnos y en
+                      las entregas, todo junto. La lista de la izquierda muestra los nombres tal como figuran hoy en
                       la base.
                     </p>
 

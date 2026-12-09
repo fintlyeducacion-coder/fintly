@@ -25,7 +25,7 @@
  *      una transacción que vuelve a comparar justo antes de borrar.
  */
 import {
-  collection, deleteField, doc, Firestore, getDocs, runTransaction, writeBatch,
+  collection, deleteField, doc, Firestore, getDocs, query, runTransaction, where, writeBatch,
 } from 'firebase/firestore';
 import type { ActivitySubmission } from '../types';
 
@@ -220,4 +220,27 @@ export async function limpiarTextosViejos(db: Firestore): Promise<{ limpiadas: n
     await Promise.all(ids.slice(i, i + 10).map(limpiarUna));
   }
   return { limpiadas, salteadas };
+}
+
+/**
+ * Renombrar un colegio en las entregas y en sus textos. Los paneles del
+ * docente y del directivo los buscan por colegio: con el nombre viejo dejarían
+ * de verse. Busca por el nombre viejo, así que si se corta a la mitad, al
+ * repetir aparece sólo lo que falta. Sólo cambia 'school'.
+ */
+export async function renombrarColegioEnEntregas(
+  db: Firestore, viejo: string, nuevo: string,
+): Promise<{ entregas: number; textos: number }> {
+  const cambiar = async (coleccion: string) => {
+    const snap = await getDocs(query(collection(db, coleccion), where('school', '==', viejo)));
+    for (let i = 0; i < snap.docs.length; i += 400) {
+      const lote = writeBatch(db);
+      snap.docs.slice(i, i + 400).forEach((d) => lote.update(d.ref, { school: nuevo }));
+      await lote.commit();
+    }
+    return snap.size;
+  };
+  const entregas = await cambiar('submissions');
+  const textos = await cambiar(RESPUESTAS);
+  return { entregas, textos };
 }
