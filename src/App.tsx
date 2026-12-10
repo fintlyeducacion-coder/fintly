@@ -58,6 +58,7 @@ import { handleFirestoreError, OperationType } from './firestore-errors';
 import { RESPUESTAS, partirEntrega, sinTexto, unirTextos, copiarRespuestas, verificarRespuestas, limpiarTextosViejos, renombrarColegioEnEntregas } from './lib/respuestas';
 import type { EntregaGuardada, Respuesta } from './lib/respuestas';
 import { borrarErrores, leerErrores } from './lib/errores';
+import { borrarSiExisten, guardarClaseConVersion, leerPapelera, leerVersiones, nuevoBorrado, restaurarDePapelera } from './lib/resguardo';
 import { syllabusId, assignedId, submissionId, submissionIdExistente, idsHistoricos, entregaEsDeLaClase } from './classKeys';
 import { Clock } from 'lucide-react';
 import { calcularProgresos, construirRecorrido, sePuedeAbrir } from './lib/recorrido';
@@ -968,21 +969,20 @@ export default function App() {
         ? syllabusId(classItem.level, classItem.module, classItem.week, classItem.course)
         : assignedId(classItem.school || '', classItem.level, classItem.module, classItem.week, classItem.course);
 
+      const idsViejos: string[] = [];
       if (oldKey && (oldKey.level !== classItem.level || oldKey.module !== classItem.module || oldKey.week !== classItem.week)) {
-        const oldDocId = classItem.isSyllabus 
+        idsViejos.push(classItem.isSyllabus
           ? syllabusId(oldKey.level, oldKey.module, oldKey.week, classItem.course)
-          : assignedId(classItem.school || '', oldKey.level, oldKey.module, oldKey.week, classItem.course);
-        await deleteDoc(doc(db, 'classes', oldDocId));
+          : assignedId(classItem.school || '', oldKey.level, oldKey.module, oldKey.week, classItem.course));
       }
-
-      const { id: idAnterior, ...datos } = classItem;
-      await setDoc(doc(db, 'classes', docId), datos);
 
       // Si estaba guardada con un ID de la versión vieja (sin módulo), se borra
       // esa copia: si no, editar una clase vieja la dejaba duplicada.
-      if (idAnterior && idAnterior !== docId) {
-        await deleteDoc(doc(db, 'classes', idAnterior));
-      }
+      const { id: idAnterior, ...datos } = classItem;
+      if (idAnterior) idsViejos.push(idAnterior);
+
+      // Lo que había antes queda en 'versiones' (se puede volver atrás).
+      await guardarClaseConVersion(db, docId, datos, 'editada', idsViejos);
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'classes');
       throw error; // que lo vea quien llamó, para poder avisarle al usuario
@@ -1002,7 +1002,8 @@ export default function App() {
           deadline
         };
         delete assignedItem.id;
-        await setDoc(doc(db, 'classes', docId), assignedItem);
+        // Volver a publicar pisa la copia del colegio: la anterior queda en 'versiones'.
+        await guardarClaseConVersion(db, docId, assignedItem, `publicada de nuevo en ${schoolName}`);
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'classes');
@@ -1021,25 +1022,31 @@ export default function App() {
   ) => {
     const curso = course || FINANZAS;
     try {
+      // Nada se borra de verdad: todo va a la papelera (30 días) y se puede
+      // restaurar junto desde el panel admin.
+      const plantilla = classes.find((c) => c.isSyllabus && c.level === level && c.week === week && (c.module ?? 1) === (module ?? 1) && cursoDe(c) === curso);
+      const nombre = plantilla?.title || classes.find((c) => c.id === id)?.title || 'sin título';
+      const donde = `Nivel ${level} · Módulo ${module ?? 1} · Clase ${week}${curso !== FINANZAS ? ` · ${curso}` : ''}`;
+      const borrado = nuevoBorrado(
+        db,
+        school ? `Clase "${nombre}" (${donde}) en ${school}` : `Clase "${nombre}" (${donde}) de la Biblioteca, con sus copias en los colegios`,
+      );
+      const idsDeClases: string[] = [];
+
       // 1. Por ID exacto si lo tenemos
-      if (id) {
-        await deleteDoc(doc(db, 'classes', id));
-      }
+      if (id) idsDeClases.push(id);
 
       // 2. El ID actual (con módulo)
-      const idActual = school
+      idsDeClases.push(school
         ? assignedId(school, level, module, week, course)
-        : syllabusId(level, module, week, course);
-      await deleteDoc(doc(db, 'classes', idActual)).catch(() => {});
+        : syllabusId(level, module, week, course));
 
       // 3. Variantes históricas sin módulo, para limpiar lo que quedó de antes
       // Sólo al borrar una clase del módulo 1: para otro módulo, se llevaría
       // puesta la clase vieja del mismo número, que es del módulo 1.
       // Los IDs viejos son todos de Finanzas.
       if ((module ?? 1) === 1 && curso === FINANZAS) {
-        for (const viejo of idsHistoricos(school, level, week)) {
-          await deleteDoc(doc(db, 'classes', viejo)).catch(() => {});
-        }
+        idsDeClases.push(...idsHistoricos(school, level, week));
       }
 
       // 3b. Si borramos la plantilla de la Biblioteca, se van también sus copias
@@ -1055,10 +1062,10 @@ export default function App() {
             cursoDe(c) === curso
         );
         for (const copia of copias) {
-          const idCopia = copia.id || assignedId(copia.school || '', copia.level, copia.module, copia.week, copia.course);
-          await deleteDoc(doc(db, 'classes', idCopia)).catch(() => {});
+          idsDeClases.push(copia.id || assignedId(copia.school || '', copia.level, copia.module, copia.week, copia.course));
         }
       }
+      await borrarSiExisten(db, borrado, 'classes', idsDeClases);
 
       // 4. Las entregas de esa clase
       const entregasDeLaClase = submissions.filter((sub) => {
@@ -1076,13 +1083,13 @@ export default function App() {
         }
         return true;
       });
+      const idsDeEntregas = entregasDeLaClase.map((sub) =>
+        submissionIdExistente(sub.studentEmail, sub.classLevel, sub.classModule, sub.classWeek, sub.classCourse));
+      await borrarSiExisten(db, borrado, 'submissions', idsDeEntregas);
+      // Su texto, mismo id. Si no existe (entrega vieja), no pasa nada.
+      await borrarSiExisten(db, borrado, RESPUESTAS, idsDeEntregas);
 
-      for (const sub of entregasDeLaClase) {
-        const subId = submissionIdExistente(sub.studentEmail, sub.classLevel, sub.classModule, sub.classWeek, sub.classCourse);
-        await deleteDoc(doc(db, 'submissions', subId)).catch(() => {});
-        // Su texto, mismo id. Si no existe (entrega vieja), no pasa nada.
-        await deleteDoc(doc(db, RESPUESTAS, subId)).catch(() => {});
-      }
+      await borrado.confirmar();
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'classes');
       throw error; // que el panel avise: antes fallaba en silencio
@@ -1360,45 +1367,41 @@ export default function App() {
   const handleDeleteCourse = async (id: string) => {
     if (id === FINANZAS) throw new Error('Finanzas no se puede borrar.');
 
-    const operaciones: Array<(lote: ReturnType<typeof writeBatch>) => void> = [];
-    const borrar = (coleccion: string, docId: string) =>
-      operaciones.push((lote) => lote.delete(doc(db, coleccion, docId)));
+    // Nada se borra de verdad: todo va a la papelera (30 días) y se restaura junto.
+    const nombreCurso = cursos.find((c) => c.id === id)?.name || id;
+    const borrado = nuevoBorrado(db, `Curso "${nombreCurso}", con sus clases y entregas`);
 
     try {
       // Se busca en la base y no en lo cargado en pantalla, para no dejar nada suelto.
-      const [clasesSnap, entregasSnap, usuariosSnap, alumnosSnap] = await Promise.all([
+      const [clasesSnap, entregasSnap, usuariosSnap, alumnosSnap, cursoSnap] = await Promise.all([
         getDocs(query(collection(db, 'classes'), where('course', '==', id))),
         getDocs(query(collection(db, 'submissions'), where('classCourse', '==', id))),
         getDocs(collection(db, 'users')),
         getDocs(collection(db, 'students')),
+        getDoc(doc(db, 'courses', id)),
       ]);
-      clasesSnap.forEach((d) => borrar('classes', d.id));
-      entregasSnap.forEach((d) => {
-        borrar('submissions', d.id);
-        borrar(RESPUESTAS, d.id); // su texto, mismo id
-      });
+      clasesSnap.forEach((d) => borrado.borrar('classes', d.id, d.data()));
+      entregasSnap.forEach((d) => borrado.borrar('submissions', d.id, d.data()));
+      // Su texto, mismo id.
+      await borrarSiExisten(db, borrado, RESPUESTAS, entregasSnap.docs.map((d) => d.id));
       // Sacar el curso de cada alumno que lo cursaba (en 'users' y en 'students').
       for (const [coleccion, snap] of [['users', usuariosSnap], ['students', alumnosSnap]] as const) {
         snap.forEach((d) => {
           const insc = (d.data() as { inscripciones?: Inscripcion[] }).inscripciones;
           if (!insc?.some((i) => i.course === id)) return;
           const restantes = insc.filter((i) => i.course !== id);
-          operaciones.push((lote) => lote.set(doc(db, coleccion, d.id), { inscripciones: restantes }, { merge: true }));
+          borrado.cambiar(coleccion, d.id, { inscripciones: insc }, { inscripciones: restantes });
         });
       }
+      // El curso en sí, al final: si algo falló antes, todavía se ve y se puede reintentar.
+      if (cursoSnap.exists()) borrado.borrar('courses', id, cursoSnap.data());
     } catch (e) {
       handleFirestoreError(e, OperationType.LIST, `courses/${id}`);
       throw e;
     }
-    // El curso en sí, al final: si algo falló antes, todavía se ve y se puede reintentar.
-    borrar('courses', id);
 
     try {
-      for (let i = 0; i < operaciones.length; i += 400) {
-        const lote = writeBatch(db);
-        operaciones.slice(i, i + 400).forEach((op) => op(lote));
-        await lote.commit();
-      }
+      await borrado.confirmar();
       setCursosCreados((actuales) => actuales.filter((c) => c.id !== id));
     } catch (e) {
       handleFirestoreError(e, OperationType.DELETE, `courses/${id}`);
@@ -1662,6 +1665,11 @@ export default function App() {
                   onApproveUser={handleApproveUser}
                   onRenameSchool={handleRenameSchool}
                   onBackfillSubmissionSchools={handleBackfillSubmissionSchools}
+                  resguardo={{
+                    onLeerPapelera: () => leerPapelera(db),
+                    onRestaurar: (grupo) => restaurarDePapelera(db, grupo),
+                    onLeerVersiones: (claseId) => leerVersiones(db, claseId),
+                  }}
                   erroresDelCampus={{ onLeer: () => leerErrores(db), onBorrar: (ids) => borrarErrores(db, ids) }}
                   mudanzaDeRespuestas={{
                     onCopiar: () => copiarRespuestas(db),

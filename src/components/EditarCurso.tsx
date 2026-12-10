@@ -239,7 +239,7 @@ export default function EditarCurso({ curso, existentes, onClose, onSave, onDele
               ) : (
                 <div className="space-y-3">
                   <p className="text-[12px] text-gray-300 light:text-neutral-700 leading-relaxed">
-                    Se borra para siempre, sin forma de recuperarlo:
+                    Se borra todo esto (queda 30 días en la Papelera de la Biblioteca, de donde se puede restaurar):
                   </p>
                   {alcance && (
                     <ul className="text-[12px] text-gray-300 light:text-neutral-700 list-disc pl-5 space-y-0.5">
@@ -273,7 +273,7 @@ export default function EditarCurso({ curso, existentes, onClose, onSave, onDele
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <Trash2 className="w-4 h-4" />
-                      <span>{borrando ? 'Borrando…' : 'Borrar para siempre'}</span>
+                      <span>{borrando ? 'Borrando…' : 'Borrar curso'}</span>
                     </button>
                   </div>
                 </div>

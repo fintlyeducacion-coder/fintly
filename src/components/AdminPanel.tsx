@@ -20,8 +20,11 @@ import { colegiosDe, esEquipoDeColegio } from '../lib/roles';
 import PublicarClase from './PublicarClase';
 import MudanzaDeRespuestas from './MudanzaDeRespuestas';
 import ErroresDelCampus from './ErroresDelCampus';
+import Papelera from './Papelera';
+import VersionesDeClase from './VersionesDeClase';
+import type { GrupoDePapelera, Version } from '../lib/resguardo';
 import { COURSES, ASSOCIATED_SCHOOLS, CLASES_POR_MODULO } from '../data';
-import { entregaEsDeLaClase } from '../classKeys';
+import { entregaEsDeLaClase, syllabusId } from '../classKeys';
 import { aInputLocal, fechaConHora, todaviaNo } from '../lib/fechas';
 
 interface AdminPanelProps {
@@ -53,6 +56,12 @@ interface AdminPanelProps {
   mudanzaDeRespuestas?: ComponentProps<typeof MudanzaDeRespuestas>;
   /** Errores anotados por el navegador de los usuarios (sólo admin). */
   erroresDelCampus?: ComponentProps<typeof ErroresDelCampus>;
+  /** Papelera y versiones de clases (sólo admin, ver src/lib/resguardo.ts). */
+  resguardo?: {
+    onLeerPapelera: () => Promise<GrupoDePapelera[]>;
+    onRestaurar: (grupo: string) => Promise<{ restauradas: number; salteadas: number }>;
+    onLeerVersiones: (claseId: string) => Promise<Version[]>;
+  };
 }
 
 export default function AdminPanel({
@@ -69,6 +78,7 @@ export default function AdminPanel({
   onBackfillSubmissionSchools,
   mudanzaDeRespuestas,
   erroresDelCampus,
+  resguardo,
   cursos = [CURSO_FINANZAS],
   onCreateCourse,
   onUpdateCourse,
@@ -134,6 +144,9 @@ export default function AdminPanel({
    * alumnos. Sin copias de seguridad en Firestore, eso no se recupera.
    * Por eso mostramos los números reales antes de hacer nada.
    */
+  /** Clase de la Biblioteca cuyas versiones anteriores se están viendo. */
+  const [versionesDe, setVersionesDe] = useState<ClassItem | null>(null);
+
   const confirmarBorradoClase = (cl: ClassItem) => {
     const copias = classes.filter(
       (c) =>
@@ -163,10 +176,10 @@ export default function AdminPanel({
       lineas.push(`  · ${entregas.length} entrega(s) de alumnos, con sus notas y devoluciones`);
     }
 
-    lineas.push('', 'No se puede deshacer.');
+    lineas.push('', 'Todo va a la Papelera (abajo de la Biblioteca) y se puede restaurar durante 30 días.');
 
     if (entregas.length > 0) {
-      lineas.push('', 'OJO: hay trabajo de alumnos que se va a perder para siempre.');
+      lineas.push('', 'OJO: hay trabajo de alumnos. Mientras esté en la papelera, los alumnos no lo ven.');
     }
 
     return window.confirm(lineas.join('\n'));
@@ -762,6 +775,15 @@ export default function AdminPanel({
                           >
                             Editar
                           </button>
+                          {resguardo && (
+                            <button
+                              onClick={() => setVersionesDe(cl)}
+                              className="px-3 py-1.5 rounded-lg border border-white/10 hover:bg-white/5 text-xs text-gray-300 hover:text-white cursor-pointer"
+                              title="Versiones anteriores de esta clase"
+                            >
+                              Versiones
+                            </button>
+                          )}
                           <button
                             onClick={() => setPublicando(cl)}
                             className="px-3 py-1.5 rounded-lg border border-violet-500/25 text-violet-400 light:text-violet-600 hover:bg-violet-500/10 text-xs font-semibold cursor-pointer"
@@ -787,6 +809,8 @@ export default function AdminPanel({
                 </div>
               </div>
             )}
+            {resguardo && <Papelera onLeer={resguardo.onLeerPapelera} onRestaurar={resguardo.onRestaurar} />}
+
             {/* Cursos que los alumnos ven en "Próximamente" (las mismas tarjetas) */}
             <details className="group rounded-2xl border border-white/[0.07] light:border-neutral-200 bg-white/[0.02] light:bg-white">
               <summary className="flex items-center gap-3 p-4 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
@@ -1450,6 +1474,21 @@ export default function AdminPanel({
           />
         )}
       </AnimatePresence>
+
+      {versionesDe && resguardo && (
+        <VersionesDeClase
+          clase={versionesDe}
+          onLeer={() => resguardo.onLeerVersiones(syllabusId(versionesDe.level, versionesDe.module, versionesDe.week, versionesDe.course))}
+          onVolver={(v) =>
+            Promise.resolve(onSaveClass(
+              // Siempre en el mismo lugar que la actual, aunque la versión fuera de antes de moverla.
+              { ...v.datos, id: versionesDe.id, isSyllabus: true, school: undefined, level: versionesDe.level, module: versionesDe.module, week: versionesDe.week, course: versionesDe.course },
+              { level: versionesDe.level, module: versionesDe.module, week: versionesDe.week },
+            ))
+          }
+          onCerrar={() => setVersionesDe(null)}
+        />
+      )}
 
       {/* Vista previa desde la lista: la misma pantalla del alumno, con lo guardado */}
       <AnimatePresence>

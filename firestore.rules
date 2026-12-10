@@ -287,6 +287,29 @@ service cloud.firestore {
 
     // ── 6. Registro de errores ──────────────────────────────────────
     //
+    // ── Resguardo de clases (src/lib/resguardo.ts) ─────────────────
+    //
+    // 'versiones': cómo estaba una clase antes de editarla o volver a
+    // publicarla. 'papelera': lo borrado (clases, entregas, textos), que se
+    // puede restaurar. Sólo el admin. No se modifican: se crean, se leen y se
+    // borran (Firebase las borra solas por 'venceEn', política TTL).
+    match /versiones/{versionId} {
+      allow read, delete: if esAdmin();
+      allow create: if esAdmin() &&
+                    request.resource.data.keys().hasOnly(['claseId', 'datos', 'motivo', 'guardadoEn', 'venceEn']) &&
+                    request.resource.data.claseId is string &&
+                    request.resource.data.venceEn is timestamp;
+      allow update: if false;
+    }
+    match /papelera/{entradaId} {
+      allow read, delete: if esAdmin();
+      allow create: if esAdmin() &&
+                    request.resource.data.keys().hasOnly(['grupo', 'descripcion', 'coleccion', 'docId', 'datos', 'modo', 'borradoEn', 'venceEn']) &&
+                    request.resource.data.modo in ['doc', 'merge'] &&
+                    request.resource.data.venceEn is timestamp;
+      allow update: if false;
+    }
+
     // La app anota acá lo que falla en el navegador de alumnos y docentes
     // (src/lib/registroErrores.ts). Cualquiera con sesión puede AGREGAR uno,
     // con campos y tamaños fijos (no sirve para guardar otra cosa). Nadie lo

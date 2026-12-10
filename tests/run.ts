@@ -33,6 +33,7 @@ import { compararTodo, partirEntrega, sinTexto, textoDeEntrega, unirTextos } fro
 import type { EntregaGuardada, Respuesta } from '../src/lib/respuestas';
 import { agruparErrores, navegadorCorto, vieneDeUnaExtension } from '../src/lib/errores';
 import type { ErrorRegistrado } from '../src/lib/errores';
+import { mismosDatos, queCambio } from '../src/lib/resguardo';
 
 let pasaron = 0;
 const fallas: string[] = [];
@@ -899,6 +900,21 @@ prueba('unirTextos conserva la marca "pendiente" (la pantalla la necesita)', () 
   const u = unirTextos([{ id: 'a', data: { classLevel: 0, classWeek: 1, studentEmail: 'a@b.c', submittedAt: 'y', pendiente: true } }], new Map([['a', { responseText: 'hola' }]]));
   assert.equal(u[0].pendiente, true);
   assert.equal(u[0].responseText, 'hola');
+});
+
+// ── Resguardo de clases ─────────────────────────────────────────
+prueba('mismosDatos ignora el orden de los campos y los vacíos', () => {
+  assert.equal(mismosDatos({ a: 1, b: 'x' }, { b: 'x', a: 1 }), true);
+  assert.equal(mismosDatos({ a: 1, c: undefined }, { a: 1 }), true);
+  assert.equal(mismosDatos({ a: 1 }, { a: 2 }), false);
+  assert.equal(mismosDatos({ a: 1 }, { a: 1, b: 'nuevo' }), false);
+});
+
+prueba('queCambio dice en palabras qué es distinto entre dos versiones', () => {
+  const base = { level: 0, week: 1, title: 'Clase', text: 'hola', presentacionId: 'p1' };
+  assert.deepEqual(queCambio(base, base), []);
+  assert.deepEqual(queCambio(base, { ...base, presentacionId: 'p2', title: 'Otra' }), ['título', 'presentación']);
+  assert.deepEqual(queCambio(base, { ...base, deadline: '2026-12-01T10:00' }), ['fecha de entrega']);
 });
 
 // ── Errores del campus (panel admin) ───────────────────────────
