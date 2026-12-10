@@ -771,14 +771,14 @@ export default function AdminPanel({
                           </button>
                           <button
                             onClick={() => handleEditClass(cl)}
-                            className="px-3 py-1.5 rounded-lg border border-white/10 hover:bg-white/5 text-xs text-gray-300 hover:text-white cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg border border-white/10 light:border-neutral-200 hover:bg-white/5 light:hover:bg-neutral-50 text-xs text-gray-300 light:text-neutral-600 hover:text-white light:hover:text-neutral-900 cursor-pointer"
                           >
                             Editar
                           </button>
                           {resguardo && (
                             <button
                               onClick={() => setVersionesDe(cl)}
-                              className="px-3 py-1.5 rounded-lg border border-white/10 hover:bg-white/5 text-xs text-gray-300 hover:text-white cursor-pointer"
+                              className="px-3 py-1.5 rounded-lg border border-white/10 light:border-neutral-200 hover:bg-white/5 light:hover:bg-neutral-50 text-xs text-gray-300 light:text-neutral-600 hover:text-white light:hover:text-neutral-900 cursor-pointer"
                               title="Versiones anteriores de esta clase"
                             >
                               Versiones
