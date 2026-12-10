@@ -19,6 +19,7 @@ import SelectorMultiple from './SelectorMultiple';
 import { colegiosDe, esEquipoDeColegio } from '../lib/roles';
 import PublicarClase from './PublicarClase';
 import MudanzaDeRespuestas from './MudanzaDeRespuestas';
+import ErroresDelCampus from './ErroresDelCampus';
 import { COURSES, ASSOCIATED_SCHOOLS, CLASES_POR_MODULO } from '../data';
 import { entregaEsDeLaClase } from '../classKeys';
 import { aInputLocal, fechaConHora, todaviaNo } from '../lib/fechas';
@@ -50,6 +51,8 @@ interface AdminPanelProps {
   onBackfillSubmissionSchools?: () => Promise<{ actualizadas: number; yaTenian: number; sinAlumno: number }>;
   /** Migración: mudar los textos de las entregas a 'respuestas' (lib/respuestas.ts). */
   mudanzaDeRespuestas?: ComponentProps<typeof MudanzaDeRespuestas>;
+  /** Errores anotados por el navegador de los usuarios (sólo admin). */
+  erroresDelCampus?: ComponentProps<typeof ErroresDelCampus>;
 }
 
 export default function AdminPanel({
@@ -65,6 +68,7 @@ export default function AdminPanel({
   onRenameSchool,
   onBackfillSubmissionSchools,
   mudanzaDeRespuestas,
+  erroresDelCampus,
   cursos = [CURSO_FINANZAS],
   onCreateCourse,
   onUpdateCourse,
@@ -567,6 +571,7 @@ export default function AdminPanel({
               pendientes={pendingUsers.length}
               onVerCuentas={() => setActiveTab('aprobaciones')}
             />
+            {erroresDelCampus && <ErroresDelCampus {...erroresDelCampus} />}
           </motion.div>
         )}
 

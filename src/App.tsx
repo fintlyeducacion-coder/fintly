@@ -56,6 +56,7 @@ import {
 import { handleFirestoreError, OperationType } from './firestore-errors';
 import { RESPUESTAS, partirEntrega, sinTexto, unirTextos, copiarRespuestas, verificarRespuestas, limpiarTextosViejos, renombrarColegioEnEntregas } from './lib/respuestas';
 import type { EntregaGuardada, Respuesta } from './lib/respuestas';
+import { borrarErrores, leerErrores } from './lib/errores';
 import { syllabusId, assignedId, submissionId, submissionIdExistente, idsHistoricos, entregaEsDeLaClase } from './classKeys';
 import { Clock } from 'lucide-react';
 import { calcularProgresos, construirRecorrido, sePuedeAbrir } from './lib/recorrido';
@@ -1653,6 +1654,7 @@ export default function App() {
                   onApproveUser={handleApproveUser}
                   onRenameSchool={handleRenameSchool}
                   onBackfillSubmissionSchools={handleBackfillSubmissionSchools}
+                  erroresDelCampus={{ onLeer: () => leerErrores(db), onBorrar: (ids) => borrarErrores(db, ids) }}
                   mudanzaDeRespuestas={{
                     onCopiar: () => copiarRespuestas(db),
                     onVerificar: () => verificarRespuestas(db),

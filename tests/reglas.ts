@@ -20,6 +20,8 @@ import {
 } from 'firebase/firestore';
 
 // ── Personas de prueba ───────────────────────────────────────────
+import { borrarErrores, leerErrores } from '../src/lib/errores';
+
 const ADMIN = 'fargenti01@gmail.com';              // dueño (esPropietario)
 const ADMIN_ROL = 'admin.rol@fintly.test';         // admin por rol en 'users'
 const DOCENTE_SG = 'docente.sg@fintly.test';       // docente de SouthGreek
@@ -281,6 +283,24 @@ async function main() {
   await noPuede('un alumno modifica un error', () => setDoc(doc(como(ALUMNO_SG), 'errores', 'e1'), { mensaje: 'y' }, { merge: true }));
   await noPuede('un alumno borra un error', () => deleteDoc(doc(como(ALUMNO_SG), 'errores', 'e1')));
   await puede('el admin borra un error', () => deleteDoc(doc(como(ADMIN), 'errores', 'e1')));
+  // Las mismas funciones que usa la sección "Errores del campus" del panel admin
+  // ("as any": el emulador da el tipo compat; en ejecución son compatibles).
+  await puede('el panel admin lee los errores (más nuevos primero)', async () => {
+    const r = await leerErrores(como(ADMIN) as any);
+    if (r.errores.length !== 2 || r.hayMas) throw new Error(`esperaba 2 errores, leyó ${r.errores.length}`);
+    if (!r.errores.every((e) => e.cuando > 0)) throw new Error('falta la fecha');
+  });
+  await noPuede('un docente usa la lectura del panel admin', () => leerErrores(como(DOCENTE_SG) as any));
+  await noPuede('un docente borra errores con "Ya lo vi"', async () => {
+    const { errores } = await leerErrores(como(ADMIN) as any);
+    await borrarErrores(como(DOCENTE_SG) as any, errores.map((e) => e.id));
+  });
+  await puede('el admin borra con "Ya lo vi" y no queda nada', async () => {
+    const { errores } = await leerErrores(como(ADMIN) as any);
+    await borrarErrores(como(ADMIN) as any, errores.map((e) => e.id));
+    const despues = await leerErrores(como(ADMIN) as any);
+    if (despues.errores.length !== 0) throw new Error(`quedaron ${despues.errores.length}`);
+  });
 
   await env.cleanup();
 

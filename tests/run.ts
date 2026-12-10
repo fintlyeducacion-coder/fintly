@@ -31,6 +31,8 @@ import { CLAVE_RECARGA, cargarConRecarga } from '../src/lib/perezoso';
 import { sinDatosPersonales } from '../src/lib/privacidad';
 import { compararTodo, partirEntrega, sinTexto, textoDeEntrega, unirTextos } from '../src/lib/respuestas';
 import type { EntregaGuardada, Respuesta } from '../src/lib/respuestas';
+import { agruparErrores, navegadorCorto } from '../src/lib/errores';
+import type { ErrorRegistrado } from '../src/lib/errores';
 
 let pasaron = 0;
 const fallas: string[] = [];
@@ -886,6 +888,40 @@ prueba('respuestas: la verificación detecta faltantes, diferencias y lo ya copi
   assert.deepEqual(inf.faltan, ['falta']);
   assert.deepEqual(inf.distintas, ['otroTexto', 'otroColegio', 'otroNivel']);
   assert.deepEqual(inf.sinTextoEnNingunLado, ['sinNada']);
+});
+
+// ── Errores del campus (panel admin) ───────────────────────────
+prueba('navegadorCorto reconoce los navegadores comunes', () => {
+  assert.equal(navegadorCorto('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'), 'Chrome · Windows');
+  assert.equal(navegadorCorto('Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'), 'Safari · iPhone');
+  assert.equal(navegadorCorto('Mozilla/5.0 (Linux; Android 14; SM-A546E) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0 Mobile Safari/537.36'), 'Samsung · Android');
+  assert.equal(navegadorCorto('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0'), 'Edge · Windows');
+  assert.equal(navegadorCorto('Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'), 'Chrome · Chromebook');
+  assert.equal(navegadorCorto(''), 'otro · otro');
+});
+
+prueba('agruparErrores junta los iguales y ordena por el más reciente', () => {
+  const e = (id: string, extra: Partial<ErrorRegistrado> = {}): ErrorRegistrado => ({
+    id, mensaje: 'TypeError: x', donde: 'pantalla', rol: 'alumno', version: 'v1',
+    navegador: 'Mozilla/5.0 (iPhone) Safari', cuando: 1000, ...extra,
+  });
+  const g = agruparErrores([
+    e('a', { cuando: 1000 }),
+    e('b', { cuando: 3000, rol: 'docente', version: 'v2' }),
+    e('c', { mensaje: 'Otro', cuando: 5000 }),
+    e('d', { donde: 'promesa', cuando: 2000 }), // mismo mensaje, otro lugar: otro grupo
+  ]);
+  assert.equal(g.length, 3);
+  assert.equal(g[0].mensaje, 'Otro');
+  assert.equal(g[1].veces, 2);
+  assert.deepEqual(g[1].ids, ['a', 'b']);
+  assert.equal(g[1].primera, 1000);
+  assert.equal(g[1].ultima, 3000);
+  assert.deepEqual(g[1].roles, ['alumno', 'docente']);
+  assert.deepEqual(g[1].versiones, ['v1', 'v2']);
+  assert.deepEqual(g[1].dispositivos, ['Safari · iPhone']);
+  assert.equal(g[2].donde, 'promesa');
+  assert.deepEqual(agruparErrores([]), []);
 });
 
 // ── Resultado ───────────────────────────────────────────────────
