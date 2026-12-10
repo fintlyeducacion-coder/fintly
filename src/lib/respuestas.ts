@@ -28,6 +28,7 @@ import {
   collection, deleteField, doc, Firestore, getDocs, query, runTransaction, where, writeBatch,
 } from 'firebase/firestore';
 import type { ActivitySubmission } from '../types';
+import type { Adjunto } from './adjuntos';
 
 export const RESPUESTAS = 'respuestas';
 
@@ -39,6 +40,8 @@ export interface Respuesta {
   /** Para que el docente pida sólo el nivel que mira (igual que las entregas). */
   classLevel: number;
   responseText: string;
+  /** Archivos y links (src/lib/adjuntos.ts). */
+  adjuntos?: Adjunto[];
 }
 
 /** Entrega tal como está guardada: el texto puede estar o no. */
@@ -53,9 +56,14 @@ export function textoDeEntrega(entrega: EntregaGuardada, respuesta?: Pick<Respue
 /** Junta entregas y respuestas por id (el mismo en las dos colecciones). */
 export function unirTextos(
   entregas: { id: string; data: EntregaGuardada }[],
-  respuestas: Map<string, Pick<Respuesta, 'responseText'>>,
+  respuestas: Map<string, Pick<Respuesta, 'responseText' | 'adjuntos'>>,
 ): ActivitySubmission[] {
-  return entregas.map(({ id, data }) => ({ ...data, responseText: textoDeEntrega(data, respuestas.get(id)) }));
+  return entregas.map(({ id, data }) => {
+    const r = respuestas.get(id);
+    const unida: ActivitySubmission = { ...data, responseText: textoDeEntrega(data, r) };
+    if (r?.adjuntos?.length) unida.adjuntos = r.adjuntos;
+    return unida;
+  });
 }
 
 /**
@@ -63,10 +71,11 @@ export function unirTextos(
  * sólo puede tocar la nota y la devolución, y si el texto viajara en una
  * entrega que ya no lo tiene, las reglas rechazarían la corrección entera.
  */
-export function sinTexto<T extends { responseText?: string; pendiente?: boolean }>(entrega: T): Omit<T, 'responseText' | 'pendiente'> {
+export function sinTexto<T extends { responseText?: string; pendiente?: boolean; adjuntos?: Adjunto[] }>(entrega: T): Omit<T, 'responseText' | 'pendiente' | 'adjuntos'> {
   // 'pendiente' tampoco: es una marca del navegador, nunca se guarda.
+  // Y los adjuntos van con el texto, en 'respuestas'.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { responseText, pendiente, ...resto } = entrega;
+  const { responseText, pendiente, adjuntos, ...resto } = entrega;
   return resto;
 }
 
@@ -78,6 +87,7 @@ export function partirEntrega(entrega: ActivitySubmission): { liviana: EntregaGu
     responseText: entrega.responseText,
   };
   if (entrega.school) respuesta.school = entrega.school;
+  if (entrega.adjuntos?.length) respuesta.adjuntos = entrega.adjuntos;
   return { liviana: sinTexto(entrega), respuesta };
 }
 

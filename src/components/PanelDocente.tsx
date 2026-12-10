@@ -12,6 +12,7 @@ import {
   AlertCircle, AlertTriangle, BookOpen, Check, ChevronDown, ClipboardCheck, Eye,
   MessageSquare, Search, TrendingUp, Users, X, CheckCircle2, CalendarClock,
 } from 'lucide-react';
+import { ListaDeAdjuntos } from './Adjuntos';
 import type { LucideIcon } from 'lucide-react';
 import { ActivitySubmission, ClassItem, Curso, GradeType, Student, User } from '../types';
 import { CURSO_FINANZAS, FINANZAS, cursoDe, etiquetaNivel } from '../lib/cursos';
@@ -227,8 +228,9 @@ function Correccion({ entrega, alumno, clase, user, onGuardar, onCerrar, onVerCl
           <div className="space-y-2">
             <p className="text-[13px] font-semibold text-slate-200 light:text-slate-800">Respuesta de {alumno ? primerNombre(alumno) : 'el alumno'}</p>
             <div className="p-4 rounded-2xl bg-black/30 light:bg-slate-50 border border-white/[0.06] light:border-slate-200 text-[14px] leading-relaxed text-slate-200 light:text-slate-800 whitespace-pre-wrap max-h-64 overflow-y-auto">
-              {entrega.responseText}
+              {entrega.responseText || <span className="italic text-slate-500">Sin texto.</span>}
             </div>
+            <ListaDeAdjuntos adjuntos={entrega.adjuntos} />
           </div>
 
           <div className="space-y-2">

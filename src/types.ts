@@ -1,3 +1,5 @@
+import type { Adjunto } from './lib/adjuntos';
+
 /** Un alumno cursando un curso, en un nivel. */
 export interface Inscripcion {
   course: string;
@@ -105,6 +107,11 @@ export interface ActivitySubmission {
   feedback?: string;
   correctedBy?: string;
   correctedAt?: string;
+  /**
+   * Archivos y links de la entrega (como en Classroom). Se guardan en
+   * respuestas/{id} junto al texto, nunca en la entrega liviana.
+   */
+  adjuntos?: Adjunto[];
   /**
    * SÓLO en el navegador del alumno, nunca se guarda: la entrega quedó en este
    * dispositivo (sin internet) y todavía no llegó a la base.

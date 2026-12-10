@@ -1,0 +1,30 @@
+rules_version = '2';
+
+// Archivos de las entregas (src/lib/adjuntos.ts).
+//
+// Cada alumno sube SÓLO a su carpeta (entregas/{su uid}/…), con tope de
+// 10 MB y sólo PDF, Word, Excel, PowerPoint o imágenes, sin pisar lo que ya
+// subió. Puede leer lo suyo, pero NO borrarlo: una entrega corregida queda
+// congelada, archivos incluidos (si quita uno antes de entregar, queda sin
+// usar; son centavos). Nadie lista carpetas ni lee
+// lo de otro: el docente abre cada archivo con el link de descarga que queda
+// guardado en respuestas/{id}, que sólo leen el alumno y el equipo de su
+// colegio (firestore.rules). Todo lo demás, cerrado.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /entregas/{uid}/{entregaId}/{archivo} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null
+                    && request.auth.uid == uid
+                    && resource == null
+                    && request.auth.token.email_verified == true
+                    && request.resource.size > 0
+                    && request.resource.size <= 10 * 1024 * 1024
+                    && request.resource.contentType.matches('application/pdf|image/(jpeg|png|webp|heic|heif|gif)|application/msword|application/vnd[.]openxmlformats-officedocument[.](wordprocessingml|spreadsheetml|presentationml)[.][a-z.]+|application/vnd[.]ms-(excel|powerpoint)|application/vnd[.]oasis[.]opendocument[.](text|spreadsheet|presentation)');
+      allow list, update, delete: if false;
+    }
+    match /{todo=**} {
+      allow read, write: if false;
+    }
+  }
+}

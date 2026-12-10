@@ -9,6 +9,10 @@ import { FINANZAS, acentoDeNivel, cursoDe, nivelesDe } from '../lib/cursos';
 import { sanitizeHtml } from '../sanitize';
 import HtmlInteractivo from './HtmlInteractivo';
 import { entregaEsDeLaClase } from '../classKeys';
+import { EditorDeAdjuntos, ListaDeAdjuntos } from './Adjuntos';
+import { subirAdjunto } from '../lib/adjuntos';
+import type { Adjunto } from '../lib/adjuntos';
+import { auth, storage } from '../firebase';
 import { normalizarNota, PERMITIR_ENTREGA_TARDIA } from '../data';
 import { urlDeEmbed, urlDeYoutube } from '../lib/embeds';
 import { useEnLinea } from '../lib/conexion';
@@ -70,7 +74,7 @@ interface Props {
   classItem: ClassItem;
   submissions: ActivitySubmission[];
   onBack: () => void;
-  onSubmitActivity: (text: string) => void | Promise<void>;
+  onSubmitActivity: (text: string, adjuntos: Adjunto[]) => void | Promise<void>;
   /** Vista previa del admin: la clase igual que la ve el alumno, pero sin entregar ni guardar borradores. */
   vistaPrevia?: boolean;
   /** Texto del botón de volver (por defecto, "Volver al dashboard"). */
@@ -96,6 +100,9 @@ export default function ClassView({ user, curso, classItem, submissions, onBack,
   const MAX_CARACTERES = 20000; // mismo tope que la regla de Firestore
   const [errorEnvio,    setErrorEnvio]    = useState<string | null>(null);
   const [draftBanner,   setDraftBanner]   = useState(false);
+  /** Archivos y links que adjunta (como en Classroom). Quedan en el borrador. */
+  const [adjuntos,      setAdjuntos]      = useState<Adjunto[]>([]);
+  const [subiendo,      setSubiendo]      = useState(0);
 
   const existing  = submissions.find(
     (s) => entregaEsDeLaClase(s, classItem) && s.studentEmail === user.email
@@ -106,6 +113,7 @@ export default function ClassView({ user, curso, classItem, submissions, onBack,
   const tramoCurso = cursoDe(classItem) === FINANZAS ? '' : `c${cursoDe(classItem)}_`;
   const draftKey  = `draft_${user.email}_${tramoCurso}l${classItem.level}_m${classItem.module ?? 1}_w${classItem.week}`;
   const draftKeyViejo = `draft_${user.email}_${classItem.level}_${classItem.week}`;
+  const draftKeyAdjuntos = `${draftKey}_adjuntos`;
   const now       = new Date();
   const overdue   = !!(classItem.deadline && now > new Date(classItem.deadline));
   // Con entrega tardía permitida, el plazo vencido avisa pero no bloquea.
@@ -125,7 +133,10 @@ export default function ClassView({ user, curso, classItem, submissions, onBack,
   const gradeCls  = notaMostrada ? (GRADE_COLORS[notaMostrada] ?? 'bg-violet-600/90 border-violet-500/50 text-white') : '';
 
   useEffect(() => {
-    if (existing || vistaPrevia) { setResponse(''); setDraftBanner(false); return; }
+    if (existing || vistaPrevia) { setResponse(''); setAdjuntos([]); setDraftBanner(false); return; }
+    let guardados: Adjunto[] = [];
+    try { guardados = JSON.parse(localStorage.getItem(draftKeyAdjuntos) || '[]'); } catch { /* borrador roto: se ignora */ }
+    setAdjuntos(Array.isArray(guardados) ? guardados : []);
     // Un borrador con la clave vieja sólo puede ser del módulo 1.
     const saved =
       localStorage.getItem(draftKey) ??
@@ -133,6 +144,20 @@ export default function ClassView({ user, curso, classItem, submissions, onBack,
     if (saved) { setResponse(saved); setDraftBanner(true); }
     else { setResponse(''); setDraftBanner(false); }
   }, [classItem.level, classItem.week, user.email, existing, draftKey]);
+
+  const cambiarAdjuntos = (nuevos: Adjunto[]) => {
+    setAdjuntos(nuevos);
+    if (vistaPrevia) return;
+    if (nuevos.length) localStorage.setItem(draftKeyAdjuntos, JSON.stringify(nuevos));
+    else localStorage.removeItem(draftKeyAdjuntos);
+  };
+  // Carpeta de la clase dentro de la del alumno (entregas/{uid}/…): sin el correo.
+  const entregaId = `${classItem.course || 'finanzas'}_l${classItem.level}_m${classItem.module ?? 1}_w${classItem.week}`.replace(/[^\w-]/g, '_');
+  const subir = (archivo: File, onProgreso: (p: number) => void) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return Promise.reject(new Error('Sin sesión'));
+    return subirAdjunto(storage, uid, entregaId, archivo, onProgreso);
+  };
 
   const onType = (rawText: string) => {
     // Cortamos acá: si dejáramos pasar más, Firestore rechaza la entrega
@@ -146,7 +171,7 @@ export default function ClassView({ user, curso, classItem, submissions, onBack,
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!response.trim() || bloqueada || enviando || vistaPrevia) return;
+    if ((!response.trim() && adjuntos.length === 0) || subiendo > 0 || bloqueada || enviando || vistaPrevia) return;
 
     setEnviando(true);
     setErrorEnvio(null);
@@ -154,11 +179,12 @@ export default function ClassView({ user, curso, classItem, submissions, onBack,
       // Esperamos la confirmación de la base ANTES de festejar.
       // Si esto falla y no lo esperáramos, el alumno vería el confeti,
       // perdería el borrador y su trabajo no existiría en ningún lado.
-      await onSubmitActivity(response);
+      await onSubmitActivity(response, adjuntos);
 
       setJustSubmitted(true);
       localStorage.removeItem(draftKey); // recién ahora es seguro borrarlo
       localStorage.removeItem(draftKeyViejo);
+      localStorage.removeItem(draftKeyAdjuntos);
       setDraftBanner(false);
     } catch (err) {
       console.error('La entrega no se pudo guardar:', err);
@@ -379,7 +405,10 @@ export default function ClassView({ user, curso, classItem, submissions, onBack,
 
                   {/* Response preview */}
                   <div className="bg-white/[0.03] light:bg-slate-50 border border-white/[0.06] light:border-slate-200 rounded-xl p-4 text-[12px] text-slate-300 light:text-slate-700 font-mono leading-relaxed max-h-36 overflow-y-auto whitespace-pre-wrap relative z-10">
-                    {existing?.responseText || response}
+                    {existing?.responseText || response || 'Sin texto: entregó archivos o links.'}
+                  </div>
+                  <div className="relative z-10">
+                    <ListaDeAdjuntos adjuntos={existing?.adjuntos ?? adjuntos} />
                   </div>
 
                   {/* Grade */}
@@ -441,6 +470,14 @@ export default function ClassView({ user, curso, classItem, submissions, onBack,
                       maxLength={MAX_CARACTERES}
                       className="w-full min-h-[200px] sm:min-h-[180px] text-base sm:text-[13px] bg-white/[0.03] light:bg-white border border-white/[0.07] light:border-slate-200 rounded-2xl p-4 text-[13px] text-white light:text-slate-800 placeholder-slate-600 light:placeholder-slate-400 font-sans focus:border-violet-500/50 transition-all disabled:opacity-40 disabled:cursor-not-allowed resize-none leading-relaxed"
                     />
+                    <EditorDeAdjuntos
+                      adjuntos={adjuntos}
+                      onCambiar={cambiarAdjuntos}
+                      onSubir={subir}
+                      deshabilitado={bloqueada || enviando || vistaPrevia}
+                      enLinea={enLinea}
+                      onSubiendo={setSubiendo}
+                    />
                     {errorEnvio && (
                       <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25">
                         <span className="text-rose-400 text-base leading-none mt-0.5">!</span>
@@ -468,11 +505,11 @@ export default function ClassView({ user, curso, classItem, submissions, onBack,
                       </span>
                       <button
                         type="submit"
-                        disabled={bloqueada || !response.trim() || enviando || vistaPrevia}
+                        disabled={bloqueada || (!response.trim() && adjuntos.length === 0) || subiendo > 0 || enviando || vistaPrevia}
                         title={vistaPrevia ? 'En la vista previa no se entrega' : undefined}
                         className="liquid-glass-btn w-full sm:w-auto px-6 py-3 sm:py-2.5 text-[13px]"
                       >
-                        {vistaPrevia ? 'Entregar actividad (vista previa)' : enviando ? 'Enviando…' : 'Entregar actividad →'}
+                        {vistaPrevia ? 'Entregar actividad (vista previa)' : enviando ? 'Enviando…' : subiendo > 0 ? 'Subiendo archivos…' : 'Entregar actividad →'}
                       </button>
                     </div>
                   </div>

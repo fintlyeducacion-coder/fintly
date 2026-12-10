@@ -22,6 +22,7 @@ import { avisoPrincipal, cuantoFalta, tonoDePaso } from '../src/lib/avisos';
 import { alcanceDeBorrado } from '../src/lib/borrado';
 import { contarPalabras, htmlATexto, textoAHtml, tieneTexto } from '../src/lib/contenido';
 import { idDeYoutube, urlDeEmbed, urlDeYoutube } from '../src/lib/embeds';
+import { esArchivoNuestro, esLinkSeguro, nombreParaRuta, normalizarLink, problemaDelArchivo, tipoDeArchivo } from '../src/lib/adjuntos';
 import { aInputLocal, todaviaNo, urgencia, yaPaso } from '../src/lib/fechas';
 import { alcanceDeCurso, etiquetaNivel, idDeCurso, inscripcionesDe, listaDeCursos, nivelEn, nivelesEn, nombreModulo } from '../src/lib/cursos';
 import { esMazo, extraerHtmlDeArtifact, prepararMazo, prepararParaMostrar, problemaDelHtml, LIMITE_HTML_BYTES } from '../src/lib/htmlClase';
@@ -960,6 +961,55 @@ prueba('agruparErrores junta los iguales y ordena por el más reciente', () => {
 });
 
 // ── Resultado ───────────────────────────────────────────────────
+
+// ── Adjuntos de las entregas ──────────────────────────────────
+prueba('links: acepta http/https y agrega https:// si falta', () => {
+  assert.equal(normalizarLink('docs.google.com/d/abc'), 'https://docs.google.com/d/abc');
+  assert.equal(normalizarLink('  https://youtu.be/x  '), 'https://youtu.be/x');
+  assert.equal(normalizarLink('http://canva.com/a'), 'http://canva.com/a');
+});
+prueba('links: rechaza javascript:, data:, texto suelto y vacío', () => {
+  assert.equal(normalizarLink('javascript:alert(1)'), null);
+  assert.equal(normalizarLink('data:text/html,<b>x</b>'), null);
+  assert.equal(normalizarLink('hola que tal'), null);
+  assert.equal(normalizarLink('holaquetal'), null);
+  assert.equal(normalizarLink(''), null);
+  assert.equal(esLinkSeguro('javascript:alert(1)'), false);
+  assert.equal(esLinkSeguro('https://x.com'), true);
+});
+prueba('archivos: acepta PDF, Word, Excel, PowerPoint e imágenes; no videos ni páginas web', () => {
+  assert.equal(tipoDeArchivo({ name: 'tp.pdf', type: 'application/pdf' }), 'application/pdf');
+  assert.equal(tipoDeArchivo({ name: 'tp.docx', type: '' }), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  assert.equal(tipoDeArchivo({ name: 'FOTO.JPG', type: '' }), 'image/jpeg');
+  assert.equal(tipoDeArchivo({ name: 'x.html', type: 'text/html' }), null);
+  assert.equal(tipoDeArchivo({ name: 'x.svg', type: 'image/svg+xml' }), null);
+  assert.match(problemaDelArchivo({ name: 'v.mp4', size: 10, type: 'video/mp4' }, 0) ?? '', /link/);
+  assert.match(problemaDelArchivo({ name: 'g.pdf', size: 11 * 1024 * 1024, type: 'application/pdf' }, 0) ?? '', /10 MB/);
+  assert.match(problemaDelArchivo({ name: 'a.pdf', size: 10, type: 'application/pdf' }, 5) ?? '', /hasta 5/);
+  assert.equal(problemaDelArchivo({ name: 'a.pdf', size: 10, type: 'application/pdf' }, 4), null);
+});
+prueba('archivos: sólo cuenta como archivo si viene de nuestro Storage', () => {
+  assert.equal(esArchivoNuestro('https://firebasestorage.googleapis.com/v0/b/x/o/a.pdf?alt=media&token=1'), true);
+  assert.equal(esArchivoNuestro('https://sitio-trucho.com/tp.pdf'), false);
+  assert.equal(esArchivoNuestro('http://firebasestorage.googleapis.com/x'), false);
+});
+prueba('archivos: el nombre en la ruta no tiene barras ni acentos', () => {
+  assert.equal(nombreParaRuta('../Trabajo práctico 1.pdf'), '.._Trabajo_practico_1.pdf');
+  assert.ok(!nombreParaRuta('a/b\\c.pdf').includes('/'));
+});
+prueba('los adjuntos viajan con el texto (respuestas), nunca en la entrega liviana', () => {
+  const adj = [{ tipo: 'link' as const, url: 'https://x.com' }];
+  const e = { classLevel: 0, classModule: 1, classWeek: 1, studentEmail: 'a@x.com', school: 'SG', responseText: '', submittedAt: 'x', adjuntos: adj } as ActivitySubmission;
+  const { liviana, respuesta } = partirEntrega(e);
+  assert.equal('adjuntos' in liviana, false);
+  assert.deepEqual(respuesta.adjuntos, adj);
+  assert.equal('adjuntos' in sinTexto(e), false);
+  const [unida] = unirTextos([{ id: '1', data: liviana }], new Map([['1', respuesta]]));
+  assert.deepEqual(unida.adjuntos, adj);
+  const [sinAdj] = unirTextos([{ id: '1', data: liviana }], new Map([['1', { responseText: 'hola' }]]));
+  assert.equal('adjuntos' in sinAdj, false);
+});
+
 if (fallas.length > 0) {
   console.error(fallas.join('\n\n'));
   console.error(`\n${fallas.length} fallaron, ${pasaron} pasaron`);

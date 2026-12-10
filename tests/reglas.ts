@@ -237,6 +237,11 @@ async function main() {
   await noPuede('respuesta con otro nivel que la entrega', () => entregarEnLote(4, liviana(4), texto({ classLevel: 1 })));
   await noPuede('respuesta con un campo de más (para guardar otra cosa)', () => entregarEnLote(4, liviana(4), texto({ nota: 'Excelente' })));
   await noPuede('respuesta de más de 20.000 caracteres', () => entregarEnLote(4, liviana(4), texto({ responseText: 'x'.repeat(20_001) })));
+  // Adjuntos (archivos y links, como en Classroom)
+  const unAdjunto = { tipo: 'link', url: 'https://docs.google.com/x' };
+  await puede('el alumno entrega sólo con archivos/links y sin texto', () => entregarEnLote(5, liviana(5), texto({ responseText: '', adjuntos: [unAdjunto, { tipo: 'archivo', nombre: 'tp.pdf', url: 'https://firebasestorage.googleapis.com/x', ruta: 'entregas/u/e/tp.pdf', tamano: 1000, mime: 'application/pdf' }] })));
+  await noPuede('respuesta con más de 10 adjuntos', () => entregarEnLote(6, liviana(6), texto({ adjuntos: Array(11).fill(unAdjunto) })));
+  await noPuede('respuesta con adjuntos que no son una lista', () => entregarEnLote(6, liviana(6), texto({ adjuntos: 'https://x.com' })));
   await noPuede('el alumno cambia el texto de una entrega YA corregida', () => setDoc(doc(como(ALUMNO_SG), 'respuestas', idEntrega(ALUMNO_SG, 2)), texto({ responseText: 'otra cosa' })));
   await noPuede('el docente cambia el texto de un alumno', () => setDoc(doc(como(DOCENTE_SG), 'respuestas', idEntrega(ALUMNO_SG, 3)), texto({ responseText: 'inventado' })));
 

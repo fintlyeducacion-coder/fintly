@@ -253,7 +253,10 @@ service cloud.firestore {
       // Corregida, el texto queda fijo, igual que antes.
       allow create, update: if esAdmin() ||
                             (isSignedIn() &&
-                             request.resource.data.keys().hasOnly(['studentEmail', 'school', 'classLevel', 'responseText']) &&
+                             request.resource.data.keys().hasOnly(['studentEmail', 'school', 'classLevel', 'responseText', 'adjuntos']) &&
+                             // Archivos y links (src/lib/adjuntos.ts): una lista corta.
+                             (!('adjuntos' in request.resource.data) ||
+                              (request.resource.data.adjuntos is list && request.resource.data.adjuntos.size() <= 10)) &&
                              request.resource.data.studentEmail.lower() == emailOf(request.auth) &&
                              (resource == null || resource.data.studentEmail.lower() == emailOf(request.auth)) &&
                              (!('school' in request.resource.data) ||

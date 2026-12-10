@@ -58,6 +58,7 @@ import { handleFirestoreError, OperationType } from './firestore-errors';
 import { RESPUESTAS, partirEntrega, sinTexto, unirTextos, copiarRespuestas, verificarRespuestas, limpiarTextosViejos, renombrarColegioEnEntregas } from './lib/respuestas';
 import type { EntregaGuardada, Respuesta } from './lib/respuestas';
 import { borrarErrores, leerErrores } from './lib/errores';
+import type { Adjunto } from './lib/adjuntos';
 import { borrarSiExisten, guardarClaseConVersion, leerPapelera, leerVersiones, nuevoBorrado, restaurarDePapelera } from './lib/resguardo';
 import { syllabusId, assignedId, submissionId, submissionIdExistente, idsHistoricos, entregaEsDeLaClase } from './classKeys';
 import { Clock } from 'lucide-react';
@@ -928,7 +929,7 @@ export default function App() {
   };
 
   // Mandar una actividad de desafío semanal a Firestore
-  const handleSubmitActivity = async (responseText: string) => {
+  const handleSubmitActivity = async (responseText: string, adjuntos: Adjunto[] = []) => {
     if (!currentUser || !activeClassItem) return;
 
     const newSubmission: ActivitySubmission = {
@@ -941,7 +942,9 @@ export default function App() {
       // institución, tanto al consultarla como en las reglas de seguridad.
       school: activeClassItem.school || currentUser.school,
       responseText: responseText.trim(),
-      submittedAt: new Date().toISOString()
+      submittedAt: new Date().toISOString(),
+      // Archivos y links: van con el texto, en 'respuestas' (partirEntrega).
+      ...(adjuntos.length ? { adjuntos } : {}),
     };
 
     try {
