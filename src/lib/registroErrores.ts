@@ -1,6 +1,7 @@
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { sinDatosPersonales } from './privacidad';
+import { vieneDeUnaExtension } from './errores';
 
 /**
  * Registro de errores: lo que falla en el navegador de un alumno o docente
@@ -13,6 +14,7 @@ import { sinDatosPersonales } from './privacidad';
  *    no llena la base ni genera gasto.
  *  · Se borran correos y datos que parecen correos del texto: son menores.
  *  · Si anotar el error falla, no pasa nada (nunca rompe la app ni se repite).
+ *  · Los que vienen de extensiones del navegador no se anotan (no son nuestros).
  */
 declare const __VERSION__: string;
 
@@ -25,9 +27,10 @@ export function fijarRolParaErrores(rol: string | undefined) {
   rolActual = (rol || 'sin-rol').slice(0, 20);
 }
 
-export function registrarError(error: unknown, donde: string) {
+export function registrarError(error: unknown, donde: string, archivo?: string) {
   try {
     if (!auth.currentUser) return;
+    if (vieneDeUnaExtension(archivo, error instanceof Error ? error.stack : undefined)) return;
     const crudo =
       error instanceof Error ? `${error.name}: ${error.message}` : typeof error === 'string' ? error : JSON.stringify(error);
     const mensaje = sinDatosPersonales(String(crudo)).slice(0, 1000);
@@ -51,6 +54,6 @@ export function registrarError(error: unknown, donde: string) {
 
 /** Errores que nadie atrapó: los anota también. Llamar una vez al arrancar. */
 export function escucharErroresGlobales() {
-  window.addEventListener('error', (e) => registrarError(e.error ?? e.message, 'ventana'));
+  window.addEventListener('error', (e) => registrarError(e.error ?? e.message, 'ventana', e.filename));
   window.addEventListener('unhandledrejection', (e) => registrarError(e.reason, 'promesa'));
 }

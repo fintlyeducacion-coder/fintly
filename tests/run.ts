@@ -31,7 +31,7 @@ import { CLAVE_RECARGA, cargarConRecarga } from '../src/lib/perezoso';
 import { sinDatosPersonales } from '../src/lib/privacidad';
 import { compararTodo, partirEntrega, sinTexto, textoDeEntrega, unirTextos } from '../src/lib/respuestas';
 import type { EntregaGuardada, Respuesta } from '../src/lib/respuestas';
-import { agruparErrores, navegadorCorto } from '../src/lib/errores';
+import { agruparErrores, navegadorCorto, vieneDeUnaExtension } from '../src/lib/errores';
 import type { ErrorRegistrado } from '../src/lib/errores';
 
 let pasaron = 0;
@@ -909,6 +909,14 @@ prueba('navegadorCorto reconoce los navegadores comunes', () => {
   assert.equal(navegadorCorto('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0'), 'Edge · Windows');
   assert.equal(navegadorCorto('Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'), 'Chrome · Chromebook');
   assert.equal(navegadorCorto(''), 'otro · otro');
+});
+
+prueba('vieneDeUnaExtension separa los errores de extensiones de los del campus', () => {
+  assert.equal(vieneDeUnaExtension('TypeError: x\n    at h (chrome-extension://eppiocemhmnlbhjplcgkofciiegomcon/executors/200.js:1:761)'), true);
+  assert.equal(vieneDeUnaExtension(undefined, 'moz-extension://abc/content.js'), true);
+  assert.equal(vieneDeUnaExtension('safari-web-extension://abc/x.js'), true);
+  assert.equal(vieneDeUnaExtension('TypeError: x\n    at https://campus.fintly.pro/assets/index-DovoSwkz.js:1:2'), false);
+  assert.equal(vieneDeUnaExtension(undefined, undefined), false);
 });
 
 prueba('agruparErrores junta los iguales y ordena por el más reciente', () => {

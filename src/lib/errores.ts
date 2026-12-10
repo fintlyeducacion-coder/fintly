@@ -60,6 +60,17 @@ export function navegadorCorto(ua: string): string {
   return `${navegador} · ${sistema}`;
 }
 
+/**
+ * Errores que no son del campus: los tiran extensiones del navegador del
+ * usuario (traductores, bloqueadores…) que corren dentro de la página.
+ * No los podemos arreglar y sólo ensucian la lista.
+ */
+export function vieneDeUnaExtension(...rastros: unknown[]): boolean {
+  return rastros.some(
+    (r) => typeof r === 'string' && /(chrome|moz|safari(-web)?|ms-browser)-extension:\/\//.test(r),
+  );
+}
+
 const sinRepetir = (lista: string[]) => [...new Set(lista)].sort();
 
 /** Agrupa por lugar + mensaje. Primero el que pasó más recientemente. */
