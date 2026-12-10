@@ -63,9 +63,10 @@ export function unirTextos(
  * sólo puede tocar la nota y la devolución, y si el texto viajara en una
  * entrega que ya no lo tiene, las reglas rechazarían la corrección entera.
  */
-export function sinTexto<T extends { responseText?: string }>(entrega: T): Omit<T, 'responseText'> {
+export function sinTexto<T extends { responseText?: string; pendiente?: boolean }>(entrega: T): Omit<T, 'responseText' | 'pendiente'> {
+  // 'pendiente' tampoco: es una marca del navegador, nunca se guarda.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { responseText, ...resto } = entrega;
+  const { responseText, pendiente, ...resto } = entrega;
   return resto;
 }
 

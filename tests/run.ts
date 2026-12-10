@@ -890,6 +890,17 @@ prueba('respuestas: la verificación detecta faltantes, diferencias y lo ya copi
   assert.deepEqual(inf.sinTextoEnNingunLado, ['sinNada']);
 });
 
+prueba('sinTexto tampoco manda la marca "pendiente" del navegador', () => {
+  const e = { classLevel: 0, classWeek: 1, studentEmail: 'a@b.c', responseText: 'x', submittedAt: 'y', pendiente: true, grade: 'Bien' as const };
+  assert.deepEqual(sinTexto(e), { classLevel: 0, classWeek: 1, studentEmail: 'a@b.c', submittedAt: 'y', grade: 'Bien' });
+});
+
+prueba('unirTextos conserva la marca "pendiente" (la pantalla la necesita)', () => {
+  const u = unirTextos([{ id: 'a', data: { classLevel: 0, classWeek: 1, studentEmail: 'a@b.c', submittedAt: 'y', pendiente: true } }], new Map([['a', { responseText: 'hola' }]]));
+  assert.equal(u[0].pendiente, true);
+  assert.equal(u[0].responseText, 'hola');
+});
+
 // ── Errores del campus (panel admin) ───────────────────────────
 prueba('navegadorCorto reconoce los navegadores comunes', () => {
   assert.equal(navegadorCorto('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'), 'Chrome · Windows');

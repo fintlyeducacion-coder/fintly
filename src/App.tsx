@@ -51,7 +51,8 @@ import {
   writeBatch,
   onSnapshot,
   query,
-  where
+  where,
+  type Query
 } from 'firebase/firestore';
 import { handleFirestoreError, OperationType } from './firestore-errors';
 import { RESPUESTAS, partirEntrega, sinTexto, unirTextos, copiarRespuestas, verificarRespuestas, limpiarTextosViejos, renombrarColegioEnEntregas } from './lib/respuestas';
@@ -423,7 +424,7 @@ export default function App() {
       return;
     }
 
-    let submissionsQuery;
+    let submissionsQuery: Query;
     // Sólo el alumno necesita los textos acá (para ver lo que entregó). Admin y
     // directivo cuentan entregas: no bajan textos (ver lib/respuestas.ts).
     let respuestasQuery = null;
@@ -454,8 +455,15 @@ export default function App() {
     let textos = new Map<string, Respuesta>();
     const publicar = () => setSubmissions(unirTextos(entregas, textos));
 
-    const unsubscribe = onSnapshot(submissionsQuery, (snapshot) => {
-      entregas = snapshot.docs.map((d) => ({ id: d.id, data: d.data() as EntregaGuardada }));
+    // Alumno: Firebase muestra la entrega apenas se toca "Entregar", aunque no
+    // haya internet. 'pendiente' marca las que todavía no llegaron a la base,
+    // y escuchar los cambios de estado avisa cuando llegan.
+    const esAlumno = !!respuestasQuery;
+    const unsubscribe = onSnapshot(submissionsQuery, { includeMetadataChanges: esAlumno }, (snapshot) => {
+      entregas = snapshot.docs.map((d) => {
+        const data = d.data() as EntregaGuardada;
+        return { id: d.id, data: esAlumno && d.metadata.hasPendingWrites ? { ...data, pendiente: true } : data };
+      });
       publicar();
     }, (error) => {
       if (currentUserRef.current?.role !== 'admin' && !esEquipoDeColegio(currentUserRef.current?.role)) {

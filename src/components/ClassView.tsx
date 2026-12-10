@@ -345,9 +345,27 @@ export default function ClassView({ user, curso, classItem, submissions, onBack,
               {existing || justSubmitted ? (
                 <div className="relative surface rounded-2xl p-6 space-y-5 overflow-hidden border-emerald-500/[0.12] light:border-emerald-200/60"
                   style={{ borderColor: 'rgba(16,185,129,0.12)' }}>
-                  {justSubmitted && <Confetti />}
+                  {justSubmitted && !existing?.pendiente && <Confetti />}
 
-                  {/* Success header */}
+                  {existing?.pendiente ? (
+                    /* Guardada en el dispositivo, todavía no llegó a la base */
+                    <div role="status" className="flex flex-col items-center text-center gap-3 relative z-10">
+                      <div className="w-14 h-14 rounded-full bg-amber-500/12 border border-amber-500/25 flex items-center justify-center">
+                        <Clock className="w-7 h-7 text-amber-400" />
+                      </div>
+                      <div>
+                        <h4 className="font-display font-bold text-base text-white light:text-slate-900">
+                          {enLinea ? 'Enviando tu entrega…' : 'Guardada en este dispositivo, falta enviarla'}
+                        </h4>
+                        <p className="text-[12px] text-amber-300 light:text-amber-700 mt-1 leading-relaxed max-w-sm">
+                          {enLinea
+                            ? 'En un momento queda entregada.'
+                            : 'Se manda sola apenas vuelva internet. No cierres esta página hasta que diga "¡Actividad entregada!". Si la cerrás, tu texto queda guardado y la podés entregar de nuevo.'}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                  /* Success header */
                   <div className="flex flex-col items-center text-center gap-3 relative z-10">
                     <div className="w-14 h-14 rounded-full bg-emerald-500/12 border border-emerald-500/20 flex items-center justify-center animate-bounce-slow">
                       <CheckCircle2 className="w-7 h-7 text-emerald-400" />
@@ -357,6 +375,7 @@ export default function ClassView({ user, curso, classItem, submissions, onBack,
                       <p className="text-[12px] text-slate-400 mt-0.5">Tu respuesta fue recibida. El tutor la revisará pronto.</p>
                     </div>
                   </div>
+                  )}
 
                   {/* Response preview */}
                   <div className="bg-white/[0.03] light:bg-slate-50 border border-white/[0.06] light:border-slate-200 rounded-xl p-4 text-[12px] text-slate-300 light:text-slate-700 font-mono leading-relaxed max-h-36 overflow-y-auto whitespace-pre-wrap relative z-10">

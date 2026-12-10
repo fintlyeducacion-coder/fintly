@@ -105,4 +105,9 @@ export interface ActivitySubmission {
   feedback?: string;
   correctedBy?: string;
   correctedAt?: string;
+  /**
+   * SÓLO en el navegador del alumno, nunca se guarda: la entrega quedó en este
+   * dispositivo (sin internet) y todavía no llegó a la base.
+   */
+  pendiente?: boolean;
 }
